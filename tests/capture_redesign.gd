@@ -39,6 +39,12 @@ func capture() -> void:
 		game.view.queue_redraw()
 		game.ui.refresh()
 		await shot("interior-%d" % building)
+		if building == 4:
+			game.ui.service()
+			await shot("adventurers-guild")
+			if not await check_guild_services():
+				quit(1)
+				return
 	game.load_village(game.GATE)
 	game.rng.seed = 24057
 	game.raid_entry()
@@ -49,3 +55,35 @@ func capture() -> void:
 	await process_frame
 	await process_frame
 	quit()
+
+func check_guild_services() -> bool:
+	var labels := ["Adventurers", "Quests", "Manage Expedition", "Achievements", "Sell Loot", "Change Class", "Reset Attributes"]
+	var headings := ["Adventurer Recruitment", "Adventurers’ Guild", "Expedition Management", "Adventurers’ Guild", "Adventurers’ Guild", "Change class", "Adventurers’ Guild"]
+	for index in labels.size():
+		await process_frame
+		await process_frame
+		var grid: GridContainer = game.ui.body.get_child(-1) as GridContainer
+		if grid == null or grid.columns != 5 or grid.get_child_count() != labels.size():
+			push_error("Guild grid is missing services")
+			return false
+		var button := grid.get_child(index) as Button
+		if button == null or button.text != labels[index] or not game.ui.panel.get_global_rect().encloses(button.get_global_rect()):
+			push_error("Missing or clipped guild tile: " + str(labels[index]))
+			return false
+		button.pressed.emit()
+		if game.ui.heading_text != headings[index]:
+			push_error("Wrong guild destination: " + str(labels[index]))
+			return false
+		if index in [1, 3, 4] and game.ui.quest_tab != {1: "Available", 3: "Achievements", 4: "Sell Loot"}[index]:
+			push_error("Wrong guild tab: " + str(labels[index]))
+			return false
+		if index == 6 and not is_instance_valid(game.ui.confirmation):
+			push_error("Missing attribute reset confirmation")
+			return false
+		if not game.ui.back() or not game.blocked:
+			push_error("Guild back navigation failed: " + str(labels[index]))
+			return false
+	if not game.ui.back() or game.blocked:
+		push_error("Closing the guild did not release modal input")
+		return false
+	return true
