@@ -38,6 +38,12 @@ func guild_tabs() -> void:
 	tabs.add_child(spacer)
 	tabs.add_child(ui.currency_row(ui.game.slot.bronze, 14, 17))
 
+func enter_tab(tab: String) -> void:
+	quest_selected = ""
+	quest_detail_open = false
+	quest_tab = tab
+	quests()
+
 func quests() -> void:
 	if quest_tab == "Sell Loot":
 		ui.merchant_screen.begin_sell(leave_quests)
@@ -58,6 +64,7 @@ func quests() -> void:
 	if ids.is_empty():
 		ui.info("No active quests. Accept one from Available." if viewing_active else
 			"No offers in this rotation. Check your active quests or return later.")
+		ui.option("Back", leave_quests)
 		return
 	var split: bool = ui.panel.size.x >= 650.0
 	if not ids.has(quest_selected):

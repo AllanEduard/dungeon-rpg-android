@@ -290,7 +290,12 @@ func test_scene() -> void:
 		check(game.world == "Interior" and game.building == index and game.can_stand(game.pos), "Walkable interior %d" % index)
 		game.pos = game.NPC
 		game.interact()
-		check(game.blocked and game.ui.rows.get_child_count() >= 2, "Working service %d" % index)
+		if index == 4:
+			var services := game.ui.body.get_child(-1) as GridContainer
+			check(game.blocked and services != null and services.columns == 5 and services.get_child_count() == 7,
+				"Guild interaction opens all seven services in five columns")
+		else:
+			check(game.blocked and game.ui.rows.get_child_count() >= 2, "Working service %d" % index)
 		game.ui.close_panel()
 		game.pos = game.EXIT
 		game.interact()
@@ -929,9 +934,19 @@ func test_presentation(game) -> void:
 		game.building = building
 		game.ui.service()
 		await process_frame
-		var portraits: Array = game.ui.rows.find_children("*", "TextureRect", true, false)
-		check(not portraits.is_empty() and portraits[0].texture.region == Art.region(Art.NPC_KEYS[building]), "Distinct service portrait %d" % building)
-		check(game.ui.rows.find_children("*", "Button", true, false).size() > 0, "Service actions are accessible %d" % building)
+		if building == 4:
+			var intro := game.ui.body.get_child(1).get_child(2) as HBoxContainer
+			var portrait := intro.get_child(0) as TextureRect
+			var dialogue := intro.get_child(1) as Label
+			check(portrait != null and portrait.texture.region == Art.region(Art.NPC_KEYS[building])
+				and dialogue != null and dialogue.text.contains(Art.NPC[building][2]), "Guild portrait and dialogue share a row")
+			var services := game.ui.body.get_child(-1) as GridContainer
+			check(services != null and services.get_children().filter(func(tile): return tile is Button and tile.visible and not tile.disabled).size() == 7,
+				"All guild service tiles are accessible")
+		else:
+			var portraits: Array = game.ui.rows.find_children("*", "TextureRect", true, false)
+			check(not portraits.is_empty() and portraits[0].texture.region == Art.region(Art.NPC_KEYS[building]), "Distinct service portrait %d" % building)
+			check(game.ui.rows.find_children("*", "Button", true, false).size() > 0, "Service actions are accessible %d" % building)
 	game.building = 0
 	game.ui.storage()
 	await process_frame
