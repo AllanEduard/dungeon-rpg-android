@@ -28,10 +28,10 @@ const POSE_DEFORM := [
 	Vector3(0, 1, -6), Vector3(0, -1, 8), Vector3(1, 0, 12), Vector3(0, 1, 16),
 	Vector3(-1, 1, 8), Vector3(0, 3, 0), Vector3(-1, 1, 32), Vector3(0, 1, -5)
 ]
-const CLASSES := ["Warrior", "Guardian", "Assassin", "Ranger", "Mage", "Cleric"]
+const CLASSES := ["Warrior", "Guardian", "Assassin", "Marksman", "Mage", "Cleric"]
 const COMPANIONS := {
 	"Alden": "Warrior", "Brynn": "Warrior", "Cora": "Guardian", "Dain": "Guardian",
-	"Edra": "Assassin", "Fen": "Assassin", "Garr": "Ranger", "Hana": "Ranger",
+	"Edra": "Assassin", "Fen": "Assassin", "Garr": "Marksman", "Hana": "Marksman",
 	"Iris": "Mage", "Jory": "Mage", "Kara": "Cleric", "Lys": "Cleric"
 }
 const COMPANION_ROWS := {
@@ -167,7 +167,7 @@ static func item_icon(id: String) -> String:
 
 static func gear_icon(gear: Dictionary) -> String:
 	if gear.slot == "Weapon":
-		return {"Ranger": "bow", "Mage": "staff", "Cleric": "staff", "Assassin": "dagger"}.get(gear["class"], "sword")
+		return {"Marksman": "bow", "Mage": "staff", "Cleric": "staff", "Assassin": "dagger"}.get(gear["class"], "sword")
 	return String(gear.slot).to_lower()
 
 

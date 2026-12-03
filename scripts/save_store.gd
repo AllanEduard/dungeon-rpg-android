@@ -50,6 +50,22 @@ func delete(slot: int) -> bool:
 	_remove_generations(path)
 	return true
 
+func backup_wearable_migration(snapshot: Dictionary) -> bool:
+	if snapshot.get("wearable_version", 0) < 1:
+		return true
+	var path := _path(snapshot.slot)
+	var archive := path + ".pre-advancement"
+	if FileAccess.file_exists(archive):
+		return true
+	var current := _read_file(path, snapshot.slot)
+	var backup := _read_file(path + ".bak", snapshot.slot)
+	var source := path if current.get("revision", -1) >= backup.get("revision", -1) else path + ".bak"
+	var saved := current if source == path else backup
+	if saved.is_empty() or saved.get("wearable_version", 0) >= 1:
+		return true
+	var staged := archive + ".tmp"
+	return DirAccess.copy_absolute(source, staged) == OK and DirAccess.rename_absolute(staged, archive) == OK
+
 func write(snapshot: Dictionary) -> bool:
 	var slot: int = snapshot.get("slot", 0)
 	if slot < 1 or slot > 3:
@@ -86,7 +102,7 @@ func write(snapshot: Dictionary) -> bool:
 	return true
 
 func _remove_generations(path: String) -> bool:
-	for suffix in [".tmp", ".bak", ""]:
+	for suffix in [".tmp", ".bak", ".pre-advancement", ".pre-advancement.tmp", ""]:
 		if FileAccess.file_exists(path + suffix) and DirAccess.remove_absolute(path + suffix) != OK:
 			return false
 	return true

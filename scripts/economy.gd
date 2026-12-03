@@ -20,14 +20,6 @@ const ENCHANT := 95
 
 const REGULAR_COIN_SCALE := 0.28
 const MINION_COIN_SCALE := 0.12
-const REGULAR_DROP_CHANCE := 0.045
-const MINION_DROP_CHANCE := 0.020
-const REGULAR_MATERIAL_CHANCE := 0.30
-const MINION_MATERIAL_CHANCE := 0.15
-const UPGRADE_BASE := 32
-const UPGRADE_STEP := 14
-const UPGRADE_TIER_PREMIUM := 42
-const UPGRADE_RARITY_PREMIUM := 32
 
 static func gear_price(tier: int, rarity: int) -> int:
 	return GEAR_PRICES[rarity] + GEAR_TIER_STEP[rarity] * (tier - 1)

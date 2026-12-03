@@ -88,6 +88,9 @@ func notify_user(text: String, amount: int = -1) -> void:
 	message_until = Time.get_ticks_msec() + 4200
 
 func commit(candidate: Dictionary, announce: bool = true) -> bool:
+	if not saves.backup_wearable_migration(candidate):
+		notify_user("Could not back up this save.")
+		return false
 	candidate.last_seen = Rules.now(candidate, int(Time.get_unix_time_from_system()))
 	if candidate.has("buyback"):
 		Shop.prune_buyback(candidate, Shop.window(candidate.last_seen))
@@ -116,6 +119,9 @@ func commit(candidate: Dictionary, announce: bool = true) -> bool:
 
 func read_character(index: int) -> Dictionary:
 	var saved := saves.read(index)
+	if not saved.is_empty() and saved.get("wearable_version", 0) < 1:
+		Achievements.seed_legacy(saved)
+		preload("res://scripts/wearable_migration.gd").migrate(saved)
 	return saved if content.classes.has(saved.get("class", "")) else {}
 
 func select_slot(index: int, job: String = "", character_name: String = "") -> bool:
@@ -365,14 +371,14 @@ func open_chest(location: Vector2) -> void:
 		return
 	var candidate := slot.duplicate(true)
 	candidate.raid.coins += Economy.chest_coins(candidate.raid.floor)
-	Rules.add(candidate.raid.materials, "Slime Gel", 1)
+	combat.award_raid_gear(candidate, combat.multiplier(), "chest-%s" % str(location), rng, "guaranteed")
 	if commit(candidate):
 		chests.erase(location)
 		opened_chests.append(location)
 		view.push_fx("Chest", location, location, 19.0, "chest")
 		if pos.distance_squared_to(location) < 350.0 * 350.0:
 			audio.play_sound("loot")
-		notify_user("Chest opened · Slime Gel and coins", Economy.chest_coins(slot.raid.floor))
+		notify_user("Chest opened · Equipment and coins", Economy.chest_coins(slot.raid.floor))
 
 func move_actor(location: Vector2, offset: Vector2) -> Vector2:
 	var result := location

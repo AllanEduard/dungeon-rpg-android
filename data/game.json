@@ -3,7 +3,7 @@
     "Warrior": ["Whirlwind", "Power Strike"],
     "Guardian": ["Taunt", "Iron Defense"],
     "Assassin": ["Shadow Step", "Fatal Strike"],
-    "Ranger": ["Piercing Arrow", "Arrow Rain"],
+    "Marksman": ["Piercing Arrow", "Arrow Rain"],
     "Mage": ["Fireball", "Frost Nova"],
     "Cleric": ["Heal", "Holy Sanctuary"]
   },

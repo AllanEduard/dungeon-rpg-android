@@ -9,9 +9,9 @@ const MAX_NAME_LENGTH := 24
 const COLORS := [Color("#75c5f4"), Color("#a0df91"), Color("#f6cd69"), Color("#cf9bf4")]
 const COMMANDS := ["Explore", "Rally", "Hold", "Follow", "Retreat", "Engage"]
 const REINFORCEMENTS := {
-	"Maren": "Warrior", "Niall": "Guardian", "Orla": "Assassin", "Perrin": "Ranger",
+	"Maren": "Warrior", "Niall": "Guardian", "Orla": "Assassin", "Perrin": "Marksman",
 	"Rhea": "Mage", "Soren": "Cleric", "Tess": "Warrior",
-	"Una": "Guardian", "Valea": "Ranger", "Wren": "Mage", "Yara": "Cleric", "Zev": "Assassin"
+	"Una": "Guardian", "Valea": "Marksman", "Wren": "Mage", "Yara": "Cleric", "Zev": "Assassin"
 }
 
 static var name_edges := RegEx.create_from_string("(*UCP)(^\\s+|\\s+$)")

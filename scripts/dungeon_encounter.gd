@@ -5,8 +5,6 @@ const Maze = preload("res://scripts/maze.gd")
 const CHANCE := 0.30
 const KINDS := ["Guarded Treasure", "Cursed Altar", "Abandoned Supply Cache"]
 const SUPPLIES := ["Small Healing Potion", "Stamina Potion", "Medium Healing Potion", "Antidote", "Large Healing Potion"]
-const GUARDED_GEAR_CHANCE := 0.18
-const ALTAR_GEAR_CHANCE := 0.32
 
 var game
 var kind := ""
@@ -112,19 +110,14 @@ func claim() -> void:
 	if kind == "Abandoned Supply Cache":
 		reward = SUPPLIES[raid.floor]
 		Rules.add(candidate.items, reward, 1)
-		Rules.add(raid.materials, "Slime Gel", 1)
-		reward += " and Slime Gel"
 	else:
 		var altar := kind == "Cursed Altar"
 		var coins: int = (14 if altar else 10) + raid.floor * 5
 		raid.coins += coins
-		Rules.add(raid.materials, "Slime Gel", 2 if altar else 1)
-		reward = "coins and Slime Gel"
+		reward = "coins"
 		amount = coins
-		var chance := ALTAR_GEAR_CHANCE if altar else GUARDED_GEAR_CHANCE
-		if reward_rng.randf() < chance:
-			game.combat.award_raid_gear(candidate, game.combat.multiplier(), "encounter", reward_rng, 0.18 if altar else 0.0)
-			reward += " and gear"
+	game.combat.award_raid_gear(candidate, game.combat.multiplier(), "encounter", reward_rng, "guaranteed")
+	reward += " and gear"
 	if game.commit(candidate):
 		game.audio.play_sound("loot")
 		game.notify_user("Recovered " + reward + ".", amount)

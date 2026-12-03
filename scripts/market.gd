@@ -9,7 +9,6 @@ const GEAR_SLOTS := ["Weapon", "Shield", "Helmet", "Armor", "Gloves", "Boots", "
 const GEAR_CAPACITY := 40
 const SUPPLY_STOCK := 20
 const UPGRADE_MATERIAL := "Slime Gel"
-const UPGRADE_ODDS := [100, 95, 90, 85, 75, 65, 55, 45, 30, 20]
 
 static func window(time: int) -> int:
 	@warning_ignore("integer_division")
@@ -99,48 +98,6 @@ static func award_gear(slot: Dictionary, gear: Dictionary) -> void:
 	else:
 		slot.gear.append(gear)
 
-static func upgrade_quote(gear: Dictionary) -> Dictionary:
-	var level: int = gear.get("upgrade", -1)
-	var tier: int = gear.get("tier", 0)
-	var rarity: int = gear.get("rarity", -1)
-	if level < 0 or level >= UPGRADE_ODDS.size() or tier < 1 or tier > 1_000_000_000_000 or rarity < 0 or rarity >= RARITY_WEIGHTS.size():
-		return {}
-	var scale := 100 + Economy.UPGRADE_TIER_PREMIUM * (tier - 1) + Economy.UPGRADE_RARITY_PREMIUM * rarity
-	@warning_ignore("integer_division")
-	var bronze := ((Economy.UPGRADE_BASE + Economy.UPGRADE_STEP * level) * scale + 99) / 100
-	@warning_ignore("integer_division")
-	var gels := tier + (tier - 1) / 2 + rarity * 2 + maxi(0, rarity - 2) + level / 3
-	return {"from": level, "tier": tier, "rarity": rarity, "bronze": bronze,
-		"material": UPGRADE_MATERIAL, "quantity": gels, "chance": UPGRADE_ODDS[level]}
-
-static func upgrade_problem(slot: Dictionary, quote: Dictionary) -> String:
-	if quote.is_empty():
-		return "Upgrade needs equipment below +10."
-	var coins_missing: int = maxi(0, quote.bronze - slot.bronze)
-	var items_missing: int = maxi(0, quote.quantity - slot.items.get(quote.material, 0))
-	var shortages := PackedStringArray()
-	if coins_missing > 0:
-		shortages.append("coins")
-	if items_missing > 0:
-		shortages.append("%d %s" % [items_missing, quote.material])
-	return "" if shortages.is_empty() else "Missing " + " and ".join(shortages) + "."
-
-static func upgrade(slot: Dictionary, gear: Dictionary, roll: int) -> String:
-	var quote := upgrade_quote(gear)
-	var problem := upgrade_problem(slot, quote)
-	if not problem.is_empty():
-		return problem
-	slot.bronze -= quote.bronze
-	GameRules.add(slot.items, quote.material, -quote.quantity)
-	if roll >= quote.chance:
-		return "Upgrade failed. Equipment intact."
-	Achievements.seed_legacy(slot)
-	gear.upgrade += 1
-	Achievements.record_upgrade(slot, gear.upgrade)
-	return "Upgrade succeeded."
-
-# Equipment panels and combat read the same contributions.
-# Shop tiers are unbounded. Saturating tier steps keep every rarity band disjoint.
 static func raw_stat(gear: Dictionary, attack: bool) -> int:
 	var base := 0
 	if attack:
@@ -152,13 +109,26 @@ static func raw_stat(gear: Dictionary, attack: bool) -> int:
 	var step := int(gear.tier > 1) + int(gear.tier > 3) + int(gear.tier > 9)
 	return base + 4 * int(gear.rarity) + step
 
+static func original_stat(gear: Dictionary, stat: String) -> int:
+	if gear.is_empty():
+		return 0
+	var original: int = gear.get("modifiers", {}).get(stat, 0)
+	if stat == "ATK" or stat == "DEF":
+		var raw := raw_stat(gear, stat == "ATK")
+		if raw > 0:
+			original += raw + int(gear.get("bonus", 0))
+			if stat == "ATK":
+				original += int(gear.get("enchant", 0))
+	return original
+
+static func effective_stat(gear: Dictionary, stat: String) -> int:
+	return original_stat(gear, stat) + int(gear.get("advance_bonus", {}).get(stat, 0))
+
 static func attack_bonus(gear: Dictionary) -> int:
-	var raw := raw_stat(gear, true)
-	return raw + gear.bonus + gear.enchant + (4 * gear.upgrade if gear.slot == "Weapon" else 0) if raw > 0 else 0
+	return effective_stat(gear, "ATK")
 
 static func defense_bonus(gear: Dictionary) -> int:
-	var raw := raw_stat(gear, false)
-	return raw + gear.upgrade * 2 + gear.bonus if raw > 0 else 0
+	return effective_stat(gear, "DEF")
 
 static func enchant_bones(gear: Dictionary) -> int:
 	return 1 + int(gear.rarity) + mini(8, int(gear.tier) - 1) + floori(gear.upgrade / 3.0)
@@ -175,8 +145,18 @@ static func item_merchant(id: String) -> int:
 		return 1
 	return -1
 
+static func sale_locked(gear: Dictionary) -> bool:
+	return gear.get("locked", false) or gear.get("favorite", false) or gear.get("unsellable", false)
+
+static func toggle_sale_lock(gear: Dictionary) -> void:
+	if gear.get("unsellable", false):
+		return
+	var locked := sale_locked(gear)
+	gear.erase("locked")
+	gear.favorite = not locked
+
 static func protected_gear(slot: Dictionary, gear: Dictionary) -> bool:
-	if gear.get("locked", false) or gear.get("favorite", false) or gear.get("unsellable", false) or gear.id in slot.equipped.values():
+	if sale_locked(gear) or gear.id in slot.equipped.values():
 		return true
 	return companion_equipped(slot, gear.id)
 

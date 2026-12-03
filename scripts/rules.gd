@@ -10,7 +10,7 @@ const GRACE := 900.0
 const RESET := 600
 const WINDOW := 1800
 const RESCUE := 20.0
-const ATTRIBUTES := ["STR", "VIT", "AGI", "INT", "END", "LUK"]
+const ATTRIBUTES := preload("res://scripts/advancement.gd").STATS
 
 const QUICK_ITEMS := Items.QUICK_ITEMS
 const DEFAULT_HOTBAR := ["Small Healing Potion", "Stamina Potion", "Antidote", "Scroll of Return", "Phoenix Feather", "", "", ""]
@@ -43,11 +43,11 @@ static func attribute(slot: Dictionary, stat: String) -> int:
 		return total
 	for piece in slot.gear:
 		if slot.equipped.get(piece.slot) == piece.id:
-			total += int(piece.get("modifiers", {}).get(stat, 0))
+			total += int(piece.get("modifiers", {}).get(stat, 0)) + int(piece.get("advance_bonus", {}).get(stat, 0))
 	return total
 
 static func max_stamina(slot: Dictionary) -> float:
-	return 100.0 + 4.0 * attribute(slot, "END")
+	return 100.0
 
 static func load_content() -> Dictionary:
 	var content: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/game.json"))
@@ -56,7 +56,7 @@ static func load_content() -> Dictionary:
 
 static func new_slot(slot: int, job: String, now: int) -> Dictionary:
 	return {
-		"schema": 1, "revision": 0, "slot": slot, "seed": randi(),
+		"schema": 1, "wearable_version": 1, "revision": 0, "slot": slot, "seed": randi(),
 		"class": job, "level": 1, "xp": 0, "points": 0, "attributes": {},
 		"bronze": Economy.STARTING_BRONZE, "hp": 160.0, "items": {"Small Healing Potion": 5, "Scroll of Return": 1},
 		"hotbar": DEFAULT_HOTBAR.duplicate(), "gear": [], "equipped": {}, "storage": {}, "stored_gear": [], "overflow": [],

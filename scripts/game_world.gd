@@ -400,7 +400,7 @@ func draw_wearables(position: Vector2, facing: Vector2, pose: int, equipped: Dic
 		return
 	var strike := pose in [3, 13, 14, 15, 16]
 	var casting := pose in [4, 17, 18, 19, 20, 22]
-	var needs_weapon := (casting or strike) and job in ["Ranger", "Mage", "Cleric"]
+	var needs_weapon := (casting or strike) and job in ["Marksman", "Mage", "Cleric"]
 	if equipped.is_empty() and not needs_weapon:
 		return
 	var direction := Art.face(facing)

@@ -1,5 +1,8 @@
 extends RefCounted
 
+const Loot = preload("res://scripts/loot_rates.gd")
+var summon_reward_assigned := false
+
 const Expeditions = preload("res://scripts/expeditions.gd")
 const RPGArt = preload("res://scripts/rpg_art.gd")
 const Items = preload("res://scripts/consumables.gd")
@@ -27,11 +30,11 @@ const ACTIVE_REFRESH := 0.16
 const REINFORCEMENT_LIMIT := 5
 const SKILL_DELAYS := {
 	"Warrior": [8.0, 5.0], "Guardian": [10.0, 14.0], "Assassin": [8.0, 6.0],
-	"Ranger": [5.0, 10.0], "Mage": [6.0, 10.0], "Cleric": [5.0, 12.0]
+	"Marksman": [5.0, 10.0], "Mage": [6.0, 10.0], "Cleric": [5.0, 12.0]
 }
-const RANGE := {"Ranger": 180.0, "Mage": 158.0, "Cleric": 130.0}
+const RANGE := {"Marksman": 180.0, "Mage": 158.0, "Cleric": 130.0}
 const RETREAT := {"Guardian": 0.20, "Warrior": 0.30, "Assassin": 0.35,
-	"Ranger": 0.45, "Mage": 0.50, "Cleric": 0.55}
+	"Marksman": 0.45, "Mage": 0.5, "Cleric": 0.55}
 
 var game
 var party := {}
@@ -69,6 +72,7 @@ func reset() -> void:
 	clear_floor()
 
 func clear_floor() -> void:
+	summon_reward_assigned = false
 	game.view.clear_combat_visuals()
 	frost_projectiles.clear()
 	active_enemies.clear()
@@ -119,7 +123,10 @@ func reinforcement_spawn(position: Vector2, role: String) -> bool:
 	for actor in party.values():
 		if Vector2(actor.pos).distance_squared_to(position) < 52.0 * 52.0:
 			return false
-	spawn(position, false, true, role)
+	var spawned := spawn(position, false, true, role)
+	if role == "summon" and not summon_reward_assigned:
+		spawned.reward_summon = true
+		summon_reward_assigned = true
 	next_activation = -1.0
 	return true
 
@@ -583,7 +590,7 @@ func execute(id: String, actor: Dictionary, job: String, position: Vector2, inde
 			strength = 1.5
 		"Power Strike", "Fatal Strike":
 			strength = 2.3
-	var pose := 22 if skill in ["Taunt", "Iron Defense"] else 4 if job in ["Mage", "Cleric", "Ranger"] else 3
+	var pose := 22 if skill in ["Taunt", "Iron Defense"] else 4 if job in ["Mage", "Cleric", "Marksman"] else 3
 	show_pose(actor, pose, 0.38 if pose == 4 else 0.32 if pose == 22 else 0.24)
 	if id.is_empty():
 		actor.face = game.facing
@@ -603,7 +610,7 @@ func execute(id: String, actor: Dictionary, job: String, position: Vector2, inde
 			"raw": raw, "critical": last_attack_critical, "allow_boss": allow_boss})
 		return true
 	if skill not in ["Heal", "Holy Sanctuary"]:
-		var key: String = {"Ranger": "Arrow", "Mage": "Bolt", "Cleric": "Bolt"}.get(job, "Melee") if skill == "Attack" else skill
+		var key: String = {"Marksman": "Arrow", "Mage": "Bolt", "Cleric": "Bolt"}.get(job, "Melee") if skill == "Attack" else skill
 		var destination := visual_target
 		if skill == "Piercing Arrow":
 			destination = position + position.direction_to(target.pos) * (reach + 65.0)
@@ -694,7 +701,7 @@ func tick_frost_projectiles(delta: float) -> void:
 			mark_skill_effect(player, 2, FROST_SLOW_SECONDS)
 
 func player_skill_available(job: String) -> bool:
-	if job in ["Mage", "Ranger"]:
+	if job in ["Mage", "Marksman"]:
 		return not nearest(game.pos, RANGE[job] + SKILL_REACH_BONUS).is_empty()
 	if job == "Cleric":
 		return not wounded_allies(game.slot, game.pos, 165.0).is_empty()
@@ -705,33 +712,36 @@ func show_pose(actor: Dictionary, pose: int, duration: float) -> void:
 	actor.visual_started = game.active_time
 	actor.visual_until = game.active_time + duration
 
-func base_attack(snapshot: Dictionary, job: String, is_player: bool) -> float:
-	var stat: String = {"Mage": "INT", "Cleric": "INT", "Ranger": "AGI", "Assassin": "AGI"}.get(job, "STR")
-	var equipped_bonus := 0
+func base_attack(snapshot: Dictionary, job: String, is_player: bool, id: String = "") -> float:
+	var scaling: String = {"Guardian": "DEF", "Assassin": "AGI", "Marksman": "AGI",
+		"Mage": "INT", "Cleric": "VIT"}.get(job, "ATK")
+	var equipment: Dictionary = snapshot.equipped if is_player else contract(snapshot, id).get("equipped", {})
+	var invested: int = snapshot.attributes.get(scaling, 0) if is_player else (snapshot.level - 1) * 2
+	var attack: float = 30.0 + (snapshot.level - 1) * 2.0 + 2.0 * invested
 	for gear in snapshot.gear:
-		if snapshot.equipped.get(gear.slot, "") == gear.id:
-			equipped_bonus += MarketRules.attack_bonus(gear)
-	var invested: int = Rules.attribute(snapshot, stat) if is_player else (snapshot.level - 1) * 2
-	return 30.0 + invested * 2.0 + (snapshot.level - 1) * 2.0 + equipped_bonus
+		if equipment.get(gear.slot) == gear.id:
+			attack += MarketRules.attack_bonus(gear)
+			if scaling != "ATK":
+				attack += 2.0 * MarketRules.effective_stat(gear, scaling)
+	return attack
 
 func attack_power(job: String, is_player: bool, id: String = "") -> float:
-	last_attack_critical = game.rng.randf() < minf(0.6, 0.05 + Rules.attribute(game.slot, "LUK") * 0.003)
-	return (base_attack(game.slot, job, is_player) + gear_contribution(game.slot, id, true)) * (1.5 if last_attack_critical else 1.0)
+	var luck := Rules.attribute(game.slot, "LUK") if is_player else gear_contribution(game.slot, id, false, "LUK")
+	last_attack_critical = game.rng.randf() < minf(0.6, 0.05 + luck * 0.003)
+	return base_attack(game.slot, job, is_player, id) * (1.5 if last_attack_critical else 1.0)
 
-func gear_contribution(snapshot: Dictionary, id: String, attack: bool) -> int:
+func gear_contribution(snapshot: Dictionary, id: String, attack: bool, stat: String = "") -> int:
 	if id.is_empty():
 		return 0
 	var equipped: Dictionary = contract(snapshot, id).get("equipped", {})
-	if equipped.is_empty():
-		return 0
 	var total := 0
 	for piece in snapshot.gear:
 		if equipped.get(piece.slot) == piece.id:
-			total += MarketRules.attack_bonus(piece) if attack else MarketRules.defense_bonus(piece)
+			total += MarketRules.effective_stat(piece, stat if not stat.is_empty() else ("ATK" if attack else "DEF"))
 	return total
 
 func defense_rating(snapshot: Dictionary) -> float:
-	var defense: float = 10.0 + Rules.attribute(snapshot, "VIT")
+	var defense: float = 10.0 + snapshot.attributes.get("DEF", 0) + Rules.attribute(snapshot, "VIT")
 	for gear in snapshot.gear:
 		if gear.id == snapshot.equipped.get(gear.slot, ""):
 			defense += MarketRules.defense_bonus(gear)
@@ -802,7 +812,12 @@ func hit_enemy(enemy: Dictionary, raw: float, source: String = "", critical: boo
 		enemy.ratio -= damage / (enemy.base_hp * scale)
 		return
 	if enemy.reinforcement and enemy.role != "guardian":
-		remove_enemy(enemy)
+		if enemy.get("reward_summon", false):
+			var reward: Dictionary = game.slot.duplicate(true)
+			award_raid_gear(reward, scale, str(enemy.id), game.rng, "guaranteed")
+			complete_kill(reward, enemy, scale)
+		else:
+			remove_enemy(enemy)
 		return
 	var next: Dictionary = game.slot.duplicate(true)
 	var raid: Dictionary = next.raid
@@ -830,12 +845,14 @@ func hit_enemy(enemy: Dictionary, raw: float, source: String = "", critical: boo
 	next.kills += 1
 	raid.kills += 1
 	Rules.achievement(next, "First Kill")
-	var material_chance := Economy.MINION_MATERIAL_CHANCE if minion else Economy.REGULAR_MATERIAL_CHANCE
-	var gear_chance := Economy.MINION_DROP_CHANCE if minion else Economy.REGULAR_DROP_CHANCE
-	if not enemy.reinforcement and (enemy.boss or game.rng.randf() < material_chance):
+	var material_chance := Loot.BOSS_MATERIAL if enemy.boss else (Loot.MINION_MATERIAL if minion else Loot.REGULAR_MATERIAL)
+	var gear_chance := Loot.BOSS_GEAR if enemy.boss else (Loot.MINION_GEAR if minion else Loot.REGULAR_GEAR)
+	if not enemy.reinforcement and Loot.rolls(material_chance, game.rng):
 		Rules.add(raid.materials, enemy.material, 1)
-	if not enemy.reinforcement and (enemy.boss or game.rng.randf() < gear_chance):
-		award_raid_gear(next, scale, str(enemy.id), game.rng)
+	if enemy.role == "guardian":
+		award_raid_gear(next, scale, str(enemy.id), game.rng, "guaranteed")
+	elif not enemy.reinforcement and Loot.rolls(gear_chance, game.rng):
+		award_raid_gear(next, scale, str(enemy.id), game.rng, "default" if enemy.boss or minion else "regular")
 	GuildRules.advance(next, "Kills")
 	if scale > 1.0:
 		GuildRules.advance(next, "Corruption")
@@ -849,17 +866,20 @@ func hit_enemy(enemy: Dictionary, raw: float, source: String = "", critical: boo
 	complete_kill(next, enemy, scale)
 
 func award_raid_gear(next: Dictionary, scale: float, source: String,
-		rng: RandomNumberGenerator, quality_bonus: float = 0.0) -> void:
+		rng: RandomNumberGenerator, table: String = "default") -> void:
 	var raid: Dictionary = next.raid
 	var tier: int = raid.floor + 1 + raid.difficulty
 	while rng.randf() < 0.18:
 		tier += 1
-	var weights := PackedFloat32Array(MarketRules.RARITY_WEIGHTS)
-	var rarity_boost := minf(1.80, 1.0 + raid.floor * 0.12 + raid.difficulty * 0.2
-		+ (scale - 1.0) * 0.2 + Rules.attribute(next, "LUK") * 0.01 + quality_bonus)
-	for rarity_index in range(1, weights.size()):
-		weights[rarity_index] *= rarity_boost
-	var rarity := rng.rand_weighted(weights)
+	var boost := minf(1.8, 1.0 + raid.floor * 0.12 + raid.difficulty * 0.2
+		+ (scale - 1.0) * 0.2 + Rules.attribute(next, "LUK") * 0.01)
+	var weights: Array = MarketRules.RARITY_WEIGHTS
+	if table == "guaranteed":
+		weights = Loot.GUARANTEED_WEIGHTS
+		boost = 1.0
+	elif table == "regular":
+		weights = Loot.REGULAR_WEIGHTS
+	var rarity := Loot.rarity(weights, boost, rng)
 	var gear_id := "%s-%d-%s" % [raid.id, raid.floor, source]
 	var gear := MarketRules.roll_gear(rng, tier, rarity, next["class"], gear_id)
 	MarketRules.award_gear(next, gear)
@@ -1246,7 +1266,7 @@ func guarded_position(position: Vector2, lateral: Vector2) -> Vector2:
 	var protect: Vector2 = game.pos
 	var hp: float = game.slot.hp
 	for ally in game.slot.contracts:
-		if party.has(ally.id) and ally.down <= 0.0 and ally["class"] in ["Mage", "Ranger", "Cleric"] and ally.hp < hp:
+		if party.has(ally.id) and ally.down <= 0.0 and ally["class"] in ["Mage", "Marksman", "Cleric"] and ally.hp < hp:
 			hp = ally.hp
 			protect = party[ally.id].pos
 	var threat := nearest(protect, 170.0)

@@ -7,6 +7,8 @@ const Encounter = preload("res://scripts/dungeon_encounter.gd")
 
 const Achievements = preload("res://scripts/achievements.gd")
 const Art = preload("res://scripts/rpg_art.gd")
+const Advance = preload("res://scripts/advancement.gd")
+const Migration = preload("res://scripts/wearable_migration.gd")
 const Rules = preload("res://scripts/rules.gd")
 const Saves = preload("res://scripts/save_store.gd")
 const GuildRules = preload("res://scripts/guild.gd")
@@ -174,45 +176,54 @@ func test_market(content: Dictionary) -> void:
 	item.required = 300
 	item.rarity = 5
 	check(not MarketRules.equip(slot, item), "Higher-level mythic equip condition")
-	item.tier = 2
-	item.upgrade = 1
-	var before := item.duplicate()
-	var quote := MarketRules.upgrade_quote(item)
-	check(quote.bronze == 139 and quote.quantity == 15 and quote.chance == 95, "Tier 2 Mythic +1 upgrade quote")
-	slot.items["Slime Gel"] = 6
-	slot.bronze = 500
-	var wallet := slot.duplicate(true)
-	check(MarketRules.upgrade(slot, item, 0).begins_with("Missing") and slot == wallet and item == before, "Missing material does not debit currency or mutate gear")
-	slot.items["Slime Gel"] = 21
-	slot.bronze = quote.bronze - 1
-	wallet = slot.duplicate(true)
-	check(MarketRules.upgrade(slot, item, 0).begins_with("Missing") and slot == wallet, "Missing bronze does not debit material")
-	slot.bronze = 500
-	check(MarketRules.upgrade(slot, item, 99).begins_with("Upgrade failed") and item == before
-		and slot.items["Slime Gel"] == 21 - quote.quantity and slot.bronze == 500 - quote.bronze, "Failed upgrade spends the quote and preserves gear")
-	item.upgrade = 9
-	slot.bronze += 200
-	slot.items["Slime Gel"] = 30
-	var last := MarketRules.upgrade_quote(item)
-	check(MarketRules.upgrade(slot, item, 0).begins_with("Upgrade succeeded") and item.upgrade == 10
-		and slot.bronze == 700 - quote.bronze - last.bronze, "Upgrade to +10 spends exact cost")
-	wallet = slot.duplicate(true)
-	check(MarketRules.upgrade(slot, item, 0).begins_with("Upgrade needs") and slot == wallet, "No charges beyond +10")
-	for rank in range(MarketRules.RARITY_WEIGHTS.size()):
-		for enhancement in range(10):
-			var lower: Dictionary = {"tier": 1, "rarity": rank, "upgrade": enhancement}
-			var first := MarketRules.upgrade_quote(lower)
-			var next_tier := MarketRules.upgrade_quote({"tier": 2, "rarity": rank, "upgrade": enhancement})
-			check(first.bronze < next_tier.bronze and first.quantity < next_tier.quantity, "Tier increases both upgrade requirements")
-			if rank + 1 < MarketRules.RARITY_WEIGHTS.size():
-				var next_rarity := MarketRules.upgrade_quote({"tier": 1, "rarity": rank + 1, "upgrade": enhancement})
-				check(first.bronze < next_rarity.bronze and first.quantity < next_rarity.quantity, "Rarity increases both upgrade requirements")
-			if enhancement < 9:
-				var next_level := MarketRules.upgrade_quote({"tier": 1, "rarity": rank, "upgrade": enhancement + 1})
-				check(first.bronze < next_level.bronze and first.quantity <= next_level.quantity, "Next enhancement never costs less")
-	check(MarketRules.upgrade_quote({"tier": 1, "rarity": 0, "upgrade": 0}).bronze == 32, "Starter upgrade remains affordable")
-	check(MarketRules.upgrade_quote({"tier": 1, "rarity": 6, "upgrade": 1}).is_empty(), "Invalid rarity does not produce quote")
-	check(MarketRules.upgrade_quote({"tier": 9_000_000_000_000_000_000, "rarity": 5, "upgrade": 1}).is_empty(), "Overflowing quote rejected")
+
+	test_advancement(seeded)
+
+func test_advancement(rng: RandomNumberGenerator) -> void:
+	var full_cost := [950, 1425, 1900, 2850, 3800, 5700]
+	for rarity in 6:
+		var gear := MarketRules.roll_gear(rng, 7, rarity, "Warrior", "advance-%d" % rarity)
+		gear.favorite = true
+		var base := gear.duplicate(true)
+		var cost := Advance.quote(gear, 30)
+		check(cost.bronze == full_cost[rarity] and cost.materials.values() == [60, 60], "Full-cycle cost requires both materials")
+		var materials: Array = cost.materials.keys()
+		var slot := Rules.new_slot(1, "Warrior", 0)
+		slot.bronze = cost.bronze
+		slot.items.merge(cost.trophies)
+		slot.items[materials[0]] = 59
+		slot.items[materials[1]] = 70
+		var snapshot := slot.duplicate(true)
+		check(not Advance.advance(slot, gear, 30, rng) and slot == snapshot and gear == base,
+			"Surplus of one material cannot cover a shortage of the other")
+		slot.items[materials[0]] = 60
+		var sequential := slot.duplicate(true)
+		var other := gear.duplicate(true)
+		rng.seed = 17
+		check(Advance.advance(slot, gear, 30, rng) and not slot.items.has(materials[0])
+			and slot.items[materials[1]] == 10, "Bulk deducts 60 of each material")
+		rng.seed = 17
+		var fixed := []
+		for step in range(1, 31):
+			check(Advance.advance(sequential, other, step, rng), "Sequential advancement succeeds")
+			if step == 5:
+				fixed = other.advance_stats.duplicate()
+		check(slot == sequential and gear == other and gear.advance_stats == fixed and fixed.size() == rarity + 1,
+			"Bulk and sequential purchases match and retain the first rolled stats")
+		check(not Advance.advance(slot, gear, 31, rng), "Advancement caps at +30")
+		Advance.reset(gear)
+		check(gear == base, "Reset restores the original item and lock")
+	var legacy := Rules.new_slot(1, "Warrior", 0)
+	legacy.erase("wearable_version")
+	legacy["class"] = "Ranger"
+	legacy.attributes = {"STR": 4, "END": 3, "DEF": 2}
+	legacy.gear = [{"class": "Ranger", "upgrade": 9, "modifiers": {"STR": 2}, "favorite": true}]
+	Migration.migrate(legacy)
+	var migrated := legacy.duplicate(true)
+	Migration.migrate(legacy)
+	check(legacy == migrated and legacy["class"] == "Marksman" and legacy.attributes == {"ATK": 4, "DEF": 5}
+		and legacy.gear[0].upgrade == 0 and MarketRules.sale_locked(legacy.gear[0]),
+		"Legacy migration is idempotent and preserves locks")
 
 func test_guild() -> void:
 	var slot := Rules.new_slot(1, "Warrior", 0)
@@ -303,9 +314,10 @@ func test_scene() -> void:
 	check(game.world == "Dungeon" and not game.saves.read(1).raid.is_empty(), "Raid journal exists before play")
 	game.chests.append(game.pos)
 	check(game.interaction_target().get("label") == "Open chest", "Closed chest offers its contextual action")
+	var gear_before_chest: int = game.slot.gear.size() + game.slot.overflow.size()
 	game.interact()
 	var first_chest: Dictionary = game.saves.read(1).raid
-	check(first_chest.coins == Economy.chest_coins(0) and first_chest.materials["Slime Gel"] == 1, "Chest persists its rebalanced coin and material reward")
+	check(first_chest.coins == Economy.chest_coins(0) and first_chest.materials.is_empty() and game.slot.gear.size() + game.slot.overflow.size() == gear_before_chest + 1, "Chest persists its coin and guaranteed equipment reward")
 	check(game.pos in game.opened_chests and game.pos not in game.chests, "Opened chest remains visible after it stops being interactable")
 	game.interact()
 	check(game.slot.raid.coins == first_chest.coins, "Repeated interaction does not award extra chest loot")
@@ -333,7 +345,7 @@ func test_scene() -> void:
 			game.pos = Maze.center_at(game.maze.stairs)
 			check(game.interaction_target().get("action") == "clear_exit", "Final exit available after boss")
 			game.interact()
-	check(game.world == "Village" and game.slot.raid.is_empty() and game.slot.last_result.outcome == "Clear" and game.slot.unlocked == 1 and game.slot.gear.size() >= 6, "Final reward, mode unlock and village teleport")
+	check(game.world == "Village" and game.slot.raid.is_empty() and game.slot.last_result.outcome == "Clear" and game.slot.unlocked == 1 and game.slot.gear.size() >= 2, "Final reward, mode unlock and village teleport")
 	var committed: Dictionary = game.saves.read(1)
 	check(committed.raid.is_empty() and committed.last_result.id == game.slot.last_result.id, "Final clear persisted before teleport")
 	game.select_slot(2, "Mage")
@@ -537,8 +549,8 @@ func test_profile_and_hotbar(game) -> void:
 	check(shield_tile != null, "Profile has the actual Shield slot")
 	if shield_tile != null:
 		await tap_touch(shield_tile.get_global_rect().get_center())
-	check(game.ui.heading_text == "Shield equipment", "Touch a gear slot to show its picker")
-	if game.ui.heading_text != "Shield equipment":
+	check(game.ui.heading_text == "Shield", "Touch a gear slot to show its picker")
+	if game.ui.heading_text != "Shield":
 		game.ui.browse_profile_slot("Shield", "")
 	await process_frame
 	await process_frame
@@ -553,7 +565,7 @@ func test_profile_and_hotbar(game) -> void:
 	var previous_emulation := Input.emulate_touch_from_mouse
 	Input.emulate_touch_from_mouse = true # Match the touch-capable Android display path in headless tests.
 	await drag_touch(first, first - Vector2(0, 90))
-	check(game.ui.scroll.scroll_vertical > 0 and game.slot.revision == original_revision and game.ui.heading_text == "Shield equipment",
+	check(game.ui.scroll.scroll_vertical > 0 and game.slot.revision == original_revision and game.ui.heading_text == "Shield",
 		"Injected touch drag from a gear card scrolls without selecting or saving")
 	for _swipe in 8:
 		await drag_touch(scroll_start, scroll_end)
@@ -590,12 +602,12 @@ func test_profile_and_hotbar(game) -> void:
 	check(is_instance_valid(game.ui.confirmation) and game.ui.back() and game.ui.pending.VIT == 5
 		and game.saves.read(1).points == 5, "Back prompts before discarding points and Cancel restores the pending preview")
 	game.ui.change_pending("VIT", -1)
-	game.ui.change_pending("END", 1)
+	game.ui.change_pending("DEF", 1)
 	var profile_panel: PanelContainer = game.ui.panel
 	game.ui.commit_allocation(profile_panel)
 	game.ui.commit_allocation(profile_panel)
 	var persisted: Dictionary = game.saves.read(1)
-	check(persisted.points == 0 and persisted.attributes == {"VIT": 4, "END": 1},
+	check(persisted.points == 0 and persisted.attributes == {"VIT": 4, "DEF": 1},
 		"Apply validates and saves pending allocation only once")
 	game.ui.back()
 	game.ui.choose_bag_tab("Inventory")
@@ -632,7 +644,8 @@ func test_profile_and_hotbar(game) -> void:
 	check(game.ui.heading_text == "Character profile" and game.ui.pending_add.is_empty()
 		and game.slot.hp > hp and game.direction == direction, "Dungeon profile is read-only and the HUD tap causes no movement")
 	game.ui.browse_profile_slot("Shield", shield.id)
-	check(panel_button(game.ui.panel, "Equip") == null and panel_button(game.ui.panel, "Unequip") == null,
+	var dungeon_equip := panel_button(game.ui.panel, "Equip")
+	check(is_instance_valid(dungeon_equip) and dungeon_equip.disabled and panel_button(game.ui.panel, "Unequip") == null,
 		"Dungeon equipment picker preserves the established swap restriction")
 	game.finish_raid("Defeat")
 	game.ui.close_panel()
@@ -839,7 +852,7 @@ func test_companions(game) -> void:
 		game.ui.open_panel("Test Guild")
 		game.ui.change_contract(id, Art.COMPANIONS[id], false)
 	check(game.slot.contracts.size() == 5 and game.slot.bronze == 240, "Fifth companion can enter the roster as reserve")
-	game.ui.change_contract("Garr", "Ranger", false)
+	game.ui.change_contract("Garr", "Marksman", false)
 	check(game.slot.contracts.size() == 5 and game.slot.bronze == 240, "Duplicate identity denied")
 	game.raid_entry()
 	check(game.slot.raid.party_size == 5 and game.combat.party.size() == 4, "Four allies spawn and scaling locks")
@@ -869,7 +882,7 @@ func test_companions(game) -> void:
 	game.finish_raid("Defeat")
 	game.slot.bronze = 600
 	game.ui.open_panel("Test Guild")
-	game.ui.change_contract("Garr", "Ranger", false)
+	game.ui.change_contract("Garr", "Marksman", false)
 	check(game.slot.contracts.size() == 5 and game.slot.contracts[4].id == "Garr" and game.slot.bronze == 600 - Economy.RECRUIT, "Discharged companion can be rehired at full cost")
 	await process_frame
 
@@ -931,7 +944,8 @@ func test_presentation(game) -> void:
 	game.ui.open_gear_browser("Upgrade")
 	await process_frame
 	await process_frame
-	await check_long_list(game, "Upgrade picker")
+	check(game.ui.fullscreen_equipment and game.ui.wearable_picker.cards.size() == 1,
+		"Blacksmith shows its equipment details in a full-screen picker")
 	game.building = 4
 	game.ui.contracts()
 	await process_frame
@@ -1034,24 +1048,26 @@ func test_world_services(game) -> void:
 
 	game.building = 2
 	game.slot.bronze = 400
-	game.slot.items["Slime Gel"] = 30
+	game.slot.items["Ancient Bone"] = 30
+	game.slot.items.erase("Cursed Steel")
 	var gear: Dictionary = game.slot.gear[0]
-	gear.tier = 2
 	gear.rarity = 5
 	gear.upgrade = 1
 	game.ui.open_gear_browser("Upgrade")
-	var old_panel: PanelContainer = game.ui.panel
-	var old_quote := MarketRules.upgrade_quote(gear)
-	var wrong_quote := old_quote.duplicate()
-	wrong_quote.bronze -= 1
-	game.ui.attempt_upgrade(gear.id, wrong_quote, old_panel)
-	check(game.slot.bronze == 400 and game.slot.gear[0].upgrade == 1, "A stale upgrade quote cannot charge")
-	old_panel = game.ui.panel
-	game.ui.attempt_upgrade(gear.id, old_quote, old_panel)
-	game.ui.attempt_upgrade(gear.id, old_quote, old_panel)
+	check(panel_button(game.ui.panel, "Advance").disabled, "Blacksmith requires both materials")
+	var quote := Advance.quote(gear, 2)
+	var revision: int = game.slot.revision
+	game.ui.wearable_picker.transact(gear.id, 2, 1, revision)
+	check(game.slot.revision == revision and gear.upgrade == 1, "Missing material blocks payment")
+	game.slot.items["Cursed Steel"] = 10
+	game.ui.wearable_picker.transact(gear.id, 2, 1, revision - 1)
+	check(game.slot.bronze == 400 and gear.upgrade == 1, "A stale quote cannot charge")
+	game.ui.wearable_picker.transact(gear.id, 2, 1, revision)
+	game.ui.wearable_picker.transact(gear.id, 2, 1, revision)
 	stored = game.saves.read(1)
-	check(stored.bronze == 400 - old_quote.bronze and stored.items["Slime Gel"] == 30 - old_quote.quantity,
-		"A single rendered quote charges once and saves")
+	check(stored.bronze == 400 - quote.bronze and stored.items["Ancient Bone"] == 30 - quote.materials["Ancient Bone"]
+		and stored.items["Cursed Steel"] == 10 - quote.materials["Cursed Steel"] and stored.gear[0].upgrade == 2,
+		"A single rendered quote charges each ingredient once and saves")
 	check(game.commit(original), "Restore pre-fixture save")
 	game.load_village(Vector2(660, 385))
 
@@ -1130,10 +1146,12 @@ func test_achievement_events(content: Dictionary) -> void:
 	MarketRules.award_gear(slot, gear)
 	slot.bronze = 10_000
 	slot.items["Slime Gel"] = 100
-	check(MarketRules.upgrade(slot, gear, 100).contains("failed") and not slot.achievement_stats.has("upgrades"),
+	slot.items["Goblin Ear"] = 100
+	check(not Advance.advance(slot, gear, 31, rng) and not slot.achievement_stats.has("upgrades"),
 		"Failed upgrade is excluded")
 	for step in 5:
-		check(MarketRules.upgrade(slot, gear, 0).contains("succeeded"), "Upgrade step +%d" % (step + 1))
+		check(Advance.advance(slot, gear, step + 1, rng), "Upgrade step +%d" % (step + 1))
+		Achievements.record_upgrade(slot, step + 1)
 	check(slot.achievement_stats.upgrades == 5 and slot.achievement_stats.best_upgrade == 5
 		and slot.achievement_stats.gear_found == 1, "Upgrade counters exclude failures and item movement")
 	Achievements.evaluate(slot)

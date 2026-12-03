@@ -35,8 +35,8 @@ const PROFILE_SIZE := Vector2(222, 76)
 const HOTBAR_CELL := 48
 const HOTBAR_GAP := 5
 const ATTRIBUTES := {
-	"STR": "Strength", "VIT": "Vitality", "AGI": "Agility",
-	"INT": "Intelligence", "END": "Endurance", "LUK": "Luck",
+	"ATK": "Attack", "VIT": "Vitality", "AGI": "Agility",
+	"INT": "Intelligence", "DEF": "Defense", "LUK": "Luck",
 }
 
 class QuickSlot extends Button:
@@ -197,14 +197,14 @@ var achievement_toast: PanelContainer
 var toast_until := 0
 
 const CLASS_ICONS := {"Warrior": "guild_combat", "Guardian": "shield", "Assassin": "dagger",
-	"Ranger": "bow", "Mage": "staff", "Cleric": "heart"}
+	"Marksman": "bow", "Mage": "staff", "Cleric": "heart"}
 const CLASS_ACCENTS := {"Warrior": Color("#e38678"), "Guardian": Color("#96b8cd"), "Assassin": Color("#cb9bd9"),
-	"Ranger": Color("#9cc787"), "Mage": Color("#86b8ef"), "Cleric": Color("#e8c072")}
+	"Marksman": Color("#9cc787"), "Mage": Color("#86b8ef"), "Cleric": Color("#e8c072")}
 const CLASS_ROLES := {
 	"Warrior": "Fights at close range and deals melee damage.",
 	"Guardian": "Draws nearby enemies and guards against incoming blows.",
 	"Assassin": "Closes gaps quickly and strikes individual targets.",
-	"Ranger": "Attacks from a distance with focused or area fire.",
+	"Marksman": "Attacks from a distance with focused or area fire.",
 	"Mage": "Deals ranged area damage and can slow enemies.",
 	"Cleric": "Heals nearby allies and supports the party."
 }
@@ -806,6 +806,7 @@ func hud_bar(bounds: Rect2, fraction: float, color: Color) -> void:
 	overlay.draw_rect(Rect2(bounds.position, Vector2(bounds.size.x * clampf(fraction, 0.0, 1.0), bounds.size.y)), color)
 
 func close_panel() -> void:
+	fullscreen_equipment = false
 	detail_pane = null
 	detail_action_row = null
 	modal_back = Callable()
@@ -882,6 +883,10 @@ func open_panel(heading: String, width: int = 650, height: int = 443) -> void:
 
 func fit_panel() -> void:
 	if not is_instance_valid(panel):
+		return
+	if fullscreen_equipment:
+		panel.position = view_safe.position
+		panel.size = view_safe.size
 		return
 	var extent := requested_panel.min(view_safe.size - Vector2(28, 28))
 	if is_instance_valid(detail_pane):
@@ -1376,6 +1381,11 @@ func change_bag_order(order: String) -> void:
 
 func select_bag_item(id: String) -> void:
 	selection = id
+	if bag_tab == "Equipment":
+		for gear in game.slot.gear:
+			if gear.id == id:
+				wearable_picker.open(self, gear.slot, id, inventory)
+				return
 	inventory()
 
 func inspector(title_value: String, icon_id: String = "", portrait: bool = false, width_fraction: float = 0.40,
@@ -1447,7 +1457,6 @@ func equipment_grid() -> void:
 		var caption := "Equipped · T%d" % piece.tier if equipped else rarity_name(piece) + " · T%d" % piece.tier
 		tile(deck, gear_display_name(piece), Art.gear_art(piece), caption, select_bag_item.bind(piece.id),
 			true, UiSkin.RARITY[piece.rarity], piece.id == selected.id)
-	describe_gear(selected, "inventory")
 
 func items_grid() -> void:
 	var ids: Array = game.slot.items.keys()
@@ -1636,28 +1645,11 @@ func equipped_in(category: String) -> Dictionary:
 			return gear
 	return {}
 
+var wearable_picker = preload("res://scripts/wearable_picker.gd").new()
+var fullscreen_equipment := false
+
 func browse_profile_slot(category: String, id: String) -> void:
-	profile_slot = category
-	open_panel(category + " equipment", 810, 459)
-	var current := equipped_in(category)
-	info("Equipped: " + ("Empty" if current.is_empty() else MarketRules.gear_name(current, game.content)))
-	if game.world == "Dungeon":
-		info("Equipment can be changed in the village.")
-	var gear_list: Array = owned_gear() + game.slot.overflow
-	gear_list = gear_list.filter(func(gear): return gear.slot == category)
-	if gear_list.is_empty():
-		info("You do not own any items for this slot.")
-	else:
-		var selected := pick(gear_list, current.get("id", "") if id.is_empty() else id)
-		var deck := grid()
-		for piece in gear_list:
-			var caption := "Equipped · T%d" % piece.tier if equipped_item(piece) else "Tier %d · Lv %d" % [piece.tier, piece.required]
-			if game.slot.overflow.has(piece):
-				caption = "At home · T%d" % piece.tier
-			tile(deck, gear_display_name(piece), Art.gear_art(piece), caption,
-				browse_profile_slot.bind(category, piece.id), true, UiSkin.RARITY[piece.rarity], piece.id == selected.id)
-		describe_gear(selected, "profile")
-	option("Back", character_profile)
+	wearable_picker.open(self, category, id, character_profile)
 
 func build_allocation() -> void:
 	var editable: bool = game.slot.raid.is_empty()
@@ -1670,7 +1662,7 @@ func build_allocation() -> void:
 	columns.mouse_filter = Control.MOUSE_FILTER_PASS
 	rows.add_child(columns)
 	var columns_content := [inset_column(columns), inset_column(columns)]
-	var glyphs := ["sword", "heart", "boots", "book", "stamina", "spark"]
+	var glyphs := ["sword", "shield", "boots", "heart", "book", "spark"]
 	for index in Rules.ATTRIBUTES.size():
 		var stat: String = Rules.ATTRIBUTES[index]
 		var line := HBoxContainer.new()
@@ -1828,8 +1820,6 @@ func gear_details(side: VBoxContainer, gear: Dictionary, context: String, action
 	else:
 		inspect_line(side, "Equipment slot empty")
 	match context:
-		"Upgrade":
-			describe_upgrade(side, gear, actions)
 		"inventory", "profile":
 			if game.slot.overflow.has(gear):
 				inspect_line(actions, "Collect this gear from the Home reward chest.")
@@ -1839,7 +1829,7 @@ func gear_details(side: VBoxContainer, gear: Dictionary, context: String, action
 				button_on(actions, "Unequip" if equipped_item(gear) else "Equip",
 					gear_operation.bind(gear.id, "Unequip" if equipped_item(gear) else "Equip", context == "profile"),
 					(compatible and not MarketRules.companion_equipped(game.slot, gear.id)) or equipped_item(gear), not equipped_item(gear))
-				button_on(side, "Unprotect from sale" if gear.get("favorite", false) else "Protect from sale",
+				button_on(side, "Unprotect from sale" if MarketRules.sale_locked(gear) else "Protect from sale",
 					gear_operation.bind(gear.id, "Protect", context == "profile"))
 				if not compatible and not equipped_item(gear):
 					inspect_line(actions, "Meet the class and level requirements to equip.", UiSkin.BAD)
@@ -1863,60 +1853,6 @@ func gear_details(side: VBoxContainer, gear: Dictionary, context: String, action
 func comparison_line(parent: Container, icon: String, label: String, delta: int) -> void:
 	var tone := UiSkin.GOOD if delta > 0 else (UiSkin.BAD if delta < 0 else UiSkin.MUTED)
 	value_line(parent, icon, label, "%+d" % delta, tone)
-
-func describe_upgrade(side: VBoxContainer, gear: Dictionary, actions: VBoxContainer) -> void:
-	var quote := MarketRules.upgrade_quote(gear)
-	if quote.is_empty():
-		inspect_line(actions, "Maximum enhancement +10", UiSkin.GOLD)
-		return
-	side.add_child(UiSkin.title("+%d › +%d" % [quote.from, quote.from + 1], 19))
-	var next_gear := gear.duplicate()
-	next_gear.upgrade += 1
-	comparison_line(side, "sword", "Attack on success", MarketRules.attack_bonus(next_gear) - MarketRules.attack_bonus(gear))
-	comparison_line(side, "shield", "Defense on success", MarketRules.defense_bonus(next_gear) - MarketRules.defense_bonus(gear))
-	coin_line(side, "Cost", quote.bronze)
-	value_line(side, Art.item_icon(quote.material), quote.material, "%d needed · %d owned" % [quote.quantity, game.slot.items.get(quote.material, 0)], UiSkin.TEXT, 13)
-	inspect_line(side, "%d%% success" % quote.chance, UiSkin.GOLD)
-	side.add_child(progress_meter(quote.chance, 100))
-	inspect_line(side, "On failure, spend only the quoted resources. The item keeps its level.")
-	var problem := MarketRules.upgrade_problem(game.slot, quote)
-	if not problem.is_empty():
-		inspect_line(actions, problem, UiSkin.BAD)
-		if quote.bronze > game.slot.bronze:
-			coin_line(actions, "Missing", quote.bronze - game.slot.bronze)
-	button_on(actions, "Attempt upgrade", confirm_upgrade.bind(gear.id, quote, panel), problem.is_empty(), true)
-
-func confirm_upgrade(id: String, quote: Dictionary, origin: PanelContainer) -> void:
-	var description := "%d × %s · %d%% success. A failed attempt spends the resources." % [quote.quantity, quote.material, quote.chance]
-	show_confirmation("Upgrade equipment?", description, "Confirm upgrade",
-		attempt_upgrade.bind(id, quote, origin), "", "hammer", quote.bronze)
-
-func attempt_upgrade(id: String, shown: Dictionary, origin: PanelContainer) -> void:
-	if origin != panel or game.world != "Interior" or game.building != 2 or gear_context != "Upgrade" or not game.slot.raid.is_empty():
-		return
-	var next: Dictionary = game.slot.duplicate(true)
-	for gear in next.gear:
-		if gear.id != id:
-			continue
-		var quote := MarketRules.upgrade_quote(gear)
-		if quote != shown:
-			gear_browser()
-			message_in_panel("The quote changed. Review the new requirements.")
-			return
-		var problem := MarketRules.upgrade_problem(next, quote)
-		if not problem.is_empty():
-			gear_browser()
-			message_in_panel(problem)
-			return
-		var outcome := MarketRules.upgrade(next, gear, game.rng.randi_range(0, 99))
-		if gear.upgrade == 10:
-			Rules.achievement(next, "Masterwork +10")
-		if game.commit(next):
-			gear_browser()
-			message_in_panel(outcome)
-		else:
-			message_in_panel(game.message)
-		return
 
 func use_raid_item(item: String, from_inventory: bool = false) -> void:
 	if game.world != "Dungeon" or not Rules.QUICK_ITEMS.has(item):
@@ -2054,6 +1990,9 @@ func select_gear_piece(id: String) -> void:
 	gear_browser()
 
 func gear_browser() -> void:
+	if gear_context == "Upgrade":
+		wearable_picker.open(self, "", gear_selection, service, true)
+		return
 	var equipment := owned_gear()
 	var width := 885
 	open_panel(gear_context + " equipment", width, 454)
@@ -2739,7 +2678,7 @@ func gear_operation(id: String, operation: String, in_profile: bool = false) -> 
 				list.erase(gear)
 				Rules.add(next.items, "Slime Gel", 1)
 			"Protect":
-				gear.favorite = not gear.get("favorite", false)
+				MarketRules.toggle_sale_lock(gear)
 			"Enchant":
 				if gear.enchant >= 1 or gear["class"] != next["class"] or next.items.get("Ancient Bone", 0) < MarketRules.enchant_bones(gear) or not Rules.spend(next, Economy.ENCHANT):
 					message_in_panel("Need compatible gear, bronze and an Ancient Bone.")
