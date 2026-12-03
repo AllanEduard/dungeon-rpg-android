@@ -12,8 +12,12 @@ var ambience := AudioStreamPlayer.new()
 var effect := AudioStreamPlayer.new()
 var config := ConfigFile.new()
 
+var quality := "Balanced"
+
 func _ready() -> void:
 	config.load("user://audio.cfg")
+	quality = config.get_value("graphics", "quality", "Balanced")
+	Engine.max_fps = 30 if quality == "Performance" else 60
 	add_child(ambience)
 	add_child(effect)
 	ambience.finished.connect(ambience.play)
@@ -33,6 +37,14 @@ func play_sound(id: String) -> void:
 		return
 	effect.stream = SOUNDS[id]
 	effect.play()
+
+func set_quality(value: String) -> void:
+	if value not in ["Performance", "Balanced", "High"]:
+		return
+	quality = value
+	Engine.max_fps = 30 if value == "Performance" else 60
+	config.set_value("graphics", "quality", value)
+	config.save("user://audio.cfg")
 
 func volume(id: String) -> float:
 	return config.get_value("audio", id, 0.65 if id == "Effects" else 0.40)

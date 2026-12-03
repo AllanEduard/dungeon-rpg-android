@@ -399,12 +399,26 @@ def rooms():
         s.box(506,472,272,14,accent,INK)
         s.box(454,471,52,18,"#9e7458",INK)
         s.box(460,478,41,5,"#c4996c")
-        s.box(393,262,174,135,"#473737",INK)
-        s.box(399,269,163,121,accent,INK)
-        s.box(406,275,148,109,base,TRIM)
-        s.poly([(480,282),(536,329),(480,377),(424,329)],accent,TRIM)
-        for x in [419,540]:
-            s.box(x,279,3,105,TRIM)
+        if index in (0, 4):
+            x,y,w,h=(333,328,148,64) if index == 0 else (431,254,96,200)
+            s.box(x,y,w,h,accent,INK)
+            s.box(x+5,y+5,w-10,h-10,base,TRIM)
+            for cy in range(y+16,y+h-8,22):
+                s.poly([(x+w//2-12,cy),(x+w//2,cy-7),(x+w//2+12,cy),(x+w//2,cy+7)],accent)
+        elif index == 5:
+            for radius in (54,44,26):
+                s.oval(480-radius,333-radius//2,radius*2,radius,base,accent)
+        elif index == 2:
+            for i in range(55):
+                x,y=s.rng.randint(448,680),s.rng.randint(211,311)
+                s.box(x,y,4,2,s.rng.choice(["#463e39","#795b45"]))
+        elif index == 1:
+            for y in range(243,437,20):
+                s.box(407,y,9,3,TRIM)
+                s.box(550,y,9,3,TRIM)
+        else:
+            for x in range(256,360,14):
+                s.line([(x,140),(x+4,155),(x-1,166)],"#687448",4)
         for x in (200,747):
             s.oval(x-13,139,38,36,"#8b664c")
             s.box(x,147,5,13,WOOD,INK)
@@ -413,6 +427,13 @@ def rooms():
         for kind, rect in props[:-1]:
             furniture(s,kind,rect)
         atlas.paste(s.image,((index%2)*480,(index//2)*270))
+    source_origins = [[[226, 148], [627, 147], [591, 300], [244, 340]], [[224, 142], [592, 142], [239, 276], [623, 284]], [[222, 146], [602, 141], [263, 300], [637, 311]], [[222, 145], [611, 145], [627, 292], [246, 275]], [[228, 145], [612, 149], [252, 286], [606, 286]], [[226, 146], [632, 151], [226, 278], [620, 285]]]
+    original = Image.open(ROOT / "tools/art/interior-furnishings.png").convert("RGB")
+    for index, props in enumerate(LAYOUT["interiors"]):
+        ox, oy = (index % 2) * 480, (index // 2) * 270
+        for (_, (x,y,w,h)), (sx,sy) in zip(props[:-1], source_origins[index]):
+            bounds=(ox+sx//2-6, oy+sy//2-8, ox+(sx+w)//2+6, oy+(sy+h)//2+4)
+            atlas.paste(original.crop(bounds), (ox+x//2-6, oy+y//2-8))
     atlas.save(ASSETS/"village_interiors.png", optimize=True)
 
 

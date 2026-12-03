@@ -34,10 +34,15 @@ static func stock(slot: Dictionary, content: Dictionary, time: int) -> Dictionar
 	return slot.merchant
 
 static func roll_gear(rng: RandomNumberGenerator, tier: int, rarity: int, job: String, id: String) -> Dictionary:
-	return {"id": id, "tier": tier, "rarity": rarity, "class": job,
+	var pool := GameRules.ATTRIBUTES.duplicate()
+	var modifiers := {}
+	for index in rarity:
+		var pick := rng.randi_range(0, pool.size() - 1)
+		modifiers[pool.pop_at(pick)] = rng.randi_range(1, 1 + mini(tier, 5) / 3 + rarity / 2)
+	return {"id": id, "modifiers": modifiers, "tier": tier, "rarity": rarity, "class": job,
 		"slot": GEAR_SLOTS[rng.randi_range(0, GEAR_SLOTS.size() - 1)], "required": tier,
 		"upgrade": 0,
-		"bonus": rng.randi_range(1, rarity + 2), "enchant": 0}
+		"bonus": 0, "enchant": 0}
 
 static func supply_stock(merchant: Dictionary, name: String) -> int:
 	return maxi(0, SUPPLY_STOCK - merchant.get("supplies", {}).get(name, 0))
@@ -135,17 +140,28 @@ static func upgrade(slot: Dictionary, gear: Dictionary, roll: int) -> String:
 	return "Upgrade succeeded."
 
 # Equipment panels and combat read the same contributions.
+# Shop tiers are unbounded. Saturating tier steps keep every rarity band disjoint.
+static func raw_stat(gear: Dictionary, attack: bool) -> int:
+	var base := 0
+	if attack:
+		base = 5 if gear.slot == "Weapon" else int(gear.slot in ["Ring", "Necklace", "Gloves"])
+	elif gear.slot in ["Shield", "Helmet", "Armor", "Gloves", "Boots"]:
+		base = 4
+	if base == 0:
+		return 0
+	var step := int(gear.tier > 1) + int(gear.tier > 3) + int(gear.tier > 9)
+	return base + 4 * int(gear.rarity) + step
+
 static func attack_bonus(gear: Dictionary) -> int:
-	if gear.slot == "Weapon":
-		return gear.tier * 5 + gear.upgrade * 4 + gear.bonus + gear.enchant
-	if gear.slot in ["Ring", "Necklace", "Gloves"]:
-		return gear.bonus + gear.enchant
-	return 0
+	var raw := raw_stat(gear, true)
+	return raw + gear.bonus + gear.enchant + (4 * gear.upgrade if gear.slot == "Weapon" else 0) if raw > 0 else 0
 
 static func defense_bonus(gear: Dictionary) -> int:
-	if gear.slot in ["Shield", "Helmet", "Armor", "Gloves", "Boots"]:
-		return gear.tier * 4 + gear.upgrade * 2 + gear.bonus
-	return 0
+	var raw := raw_stat(gear, false)
+	return raw + gear.upgrade * 2 + gear.bonus if raw > 0 else 0
+
+static func enchant_bones(gear: Dictionary) -> int:
+	return 1 + int(gear.rarity) + mini(8, int(gear.tier) - 1) + floori(gear.upgrade / 3.0)
 
 const SELL_MERCHANTS := [1, 2, 4]
 const BLACKSMITH_MATERIALS := [UPGRADE_MATERIAL]

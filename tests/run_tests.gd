@@ -136,6 +136,24 @@ func test_market(content: Dictionary) -> void:
 	check(MarketRules.stock(slot, content, 3600).window == 2 and slot.merchant.supplies.is_empty(), "Refresh at 30:00")
 	slot.last_seen = 3600
 	check(MarketRules.stock(slot, content, 2000).window == 2, "Backwards device clock does not reroll stock")
+	var seeded := RandomNumberGenerator.new()
+	seeded.seed = 7814
+	for rank in range(6):
+		var piece := MarketRules.roll_gear(seeded, 1, rank, "Mage", str(rank))
+		check(piece.modifiers.size() == rank, "Distinct inherent modifiers")
+		for category in MarketRules.GEAR_SLOTS:
+			piece.slot = category
+			for offense in [false, true]:
+				piece.tier = 1
+				var minimum := MarketRules.raw_stat(piece, offense)
+				piece.tier = 1000000000000
+				var maximum := MarketRules.raw_stat(piece, offense)
+				check(maximum >= minimum, "Tier power is non-decreasing")
+				if rank < 5 and minimum > 0:
+					var next := piece.duplicate()
+					next.rarity += 1
+					next.tier = 1
+					check(maximum < MarketRules.raw_stat(next, offense), "Adjacent rarity bands separate")
 	var item: Dictionary = slot.merchant.offers[0].gear
 	slot.bronze = 0
 	check(not MarketRules.buy_gear(slot, 0) and not slot.merchant.offers[0].bought, "No partial purchase without funds")
@@ -307,7 +325,14 @@ func test_scene() -> void:
 			check(game.slot.raid.cleared and game.enemies.find(boss) < 0, "Combat awards boss loot once")
 			game.pos = Maze.center_at(game.maze.stairs)
 			game.interact()
+			check(game.slot.raid.floor == index, "Stairs wait for confirmation")
+			panel_button(game.ui.panel, "Descend to Floor %d" % (index + 2)).pressed.emit()
 			check(game.world == "Dungeon" and game.slot.raid.floor == index + 1, "Interact advances one floor")
+		else:
+			check(game.world == "Dungeon" and game.slot.raid.cleared, "Last boss leaves the floor open for loot")
+			game.pos = Maze.center_at(game.maze.stairs)
+			check(game.interaction_target().get("action") == "clear_exit", "Final exit available after boss")
+			game.interact()
 	check(game.world == "Village" and game.slot.raid.is_empty() and game.slot.last_result.outcome == "Clear" and game.slot.unlocked == 1 and game.slot.gear.size() >= 6, "Final reward, mode unlock and village teleport")
 	var committed: Dictionary = game.saves.read(1)
 	check(committed.raid.is_empty() and committed.last_result.id == game.slot.last_result.id, "Final clear persisted before teleport")
@@ -387,7 +412,7 @@ func test_title_navigation(game) -> void:
 	await process_frame
 	await process_frame
 	await tap_touch(start.find_child("Settings", true, false).get_global_rect().get_center())
-	check(game.ui.heading_text == "Audio settings" and game.ui.back() and start.page == "menu",
+	check(game.ui.heading_text == "Audio & graphics" and game.ui.back() and start.page == "menu",
 		"Settings returns to the main menu")
 	game.ui.request_title_quit()
 	check(game.ui.heading_text == "Quit Beneath the Village?" and game.ui.back() and start.page == "menu",

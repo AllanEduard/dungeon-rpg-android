@@ -83,6 +83,15 @@ jobs:
           path: build/beneath-the-village.apk
           if-no-files-found: error
           retention-days: 14
+      - name: Capture game interfaces
+        run: |
+          mkdir -p build/screens
+          xvfb-run -a godot --audio-driver Dummy --rendering-method gl_compatibility --path . --script res://tests/capture_redesign.gd
+          test -s build/screens/dungeon-hud.png
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: btv-interface-screenshots
+          path: build/screens/*.png
       - name: Upload build logs
         if: always()
         uses: actions/upload-artifact@v4.6.2

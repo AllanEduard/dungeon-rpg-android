@@ -22,9 +22,9 @@ const DEFINITIONS := {
 const RECIPES := {
 	"Small Healing Potion": ["Slime Gel", 2, 0],
 	ANTIDOTE: ["Venom Sac", 1, 0],
-	RETURN: ["Goblin Ear", 4, 0],
-	ELIXIR: ["Venom Sac", 3, 925],
-	FEATHER: ["Ancient Bone", 3, 1150],
+	RETURN: ["Goblin Ear", 6, 0],
+	ELIXIR: ["Venom Sac", 6, 925],
+	FEATHER: ["Ancient Bone", 7, 1150],
 }
 const HEALING := ["Small Healing Potion", "Medium Healing Potion", "Large Healing Potion", SUPERIOR]
 const QUICK_ITEMS := HEALING + [STAMINA, ANTIDOTE, RETURN, FEATHER]

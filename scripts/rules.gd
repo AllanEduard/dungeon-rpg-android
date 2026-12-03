@@ -37,8 +37,17 @@ static func assign_hotbar(slot: Dictionary, index: int, item: String) -> bool:
 	slot.hotbar = slots
 	return true
 
+static func attribute(slot: Dictionary, stat: String) -> int:
+	var total: int = slot.attributes.get(stat, 0)
+	if slot.get("equipped", {}).is_empty():
+		return total
+	for piece in slot.gear:
+		if slot.equipped.get(piece.slot) == piece.id:
+			total += int(piece.get("modifiers", {}).get(stat, 0))
+	return total
+
 static func max_stamina(slot: Dictionary) -> float:
-	return 100.0 + 4.0 * slot.attributes.get("END", 0)
+	return 100.0 + 4.0 * attribute(slot, "END")
 
 static func load_content() -> Dictionary:
 	var content: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/game.json"))
@@ -58,7 +67,7 @@ static func new_slot(slot: int, job: String, now: int) -> Dictionary:
 	}
 
 static func max_hp(slot: Dictionary) -> float:
-	return 160.0 + 5.0 * (slot.level - 1) + 8.0 * slot.attributes.get("VIT", 0)
+	return 160.0 + 5.0 * (slot.level - 1) + 8.0 * attribute(slot, "VIT")
 
 static func now(slot: Dictionary, wall_time: int) -> int:
 	return maxi(slot.last_seen, wall_time)
@@ -208,11 +217,14 @@ static func achievement(slot: Dictionary, title: String) -> void:
 	if not slot.achievements.has(title):
 		slot.achievements.append(title)
 
+static func xp_target(level: int) -> int:
+	return 60 + 40 * level + 12 * level * level
+
 static func gain_xp(slot: Dictionary, amount: int) -> void:
 	slot.xp += amount
 	while true:
 		var level: int = slot.level
-		var threshold := 60 + 40 * level + 12 * level * level
+		var threshold := xp_target(level)
 		if slot.xp < threshold:
 			return
 		slot.xp -= threshold

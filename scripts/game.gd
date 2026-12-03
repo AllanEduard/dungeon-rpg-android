@@ -18,7 +18,10 @@ const World = preload("res://scripts/game_world.gd")
 const Sound = preload("res://scripts/game_audio.gd")
 const Encounter = preload("res://scripts/dungeon_encounter.gd")
 const EXIT := Vector2(480, 455)
-const NPC := Vector2(480, 206)
+var NPC: Vector2:
+	get:
+		var counter: Rect2 = layout.counters[building]
+		return Vector2(counter.get_center().x, counter.end.y)
 
 var content: Dictionary
 var layout := Layout.new()
@@ -44,6 +47,7 @@ var last_fog_position := Vector2.INF
 var opened_chests: Array[Vector2] = []
 var revealed := {}
 var rng := RandomNumberGenerator.new()
+var hud_elapsed := 0.0
 var active_time := 0.0
 var last_journal := 0.0
 var next_spawn := 0.0
@@ -323,6 +327,8 @@ func interaction_target() -> Dictionary:
 			if not combat.rescue_target().is_empty():
 				return {"action": "rescue", "label": "Rescue"}
 			if slot.raid.cleared and pos.distance_to(Maze.center_at(maze.stairs)) < 49:
+				if slot.raid.floor == 4:
+					return {"action": "clear_exit", "label": "Exit dungeon"}
 				return {"action": "stairs", "label": "Descend"}
 			var special := encounter.target()
 			if not special.is_empty():
@@ -345,7 +351,8 @@ func interact() -> void:
 		"exit": load_village(respawn)
 		"npc": ui.service()
 		"rescue": combat.start_rescue()
-		"stairs": change_floor()
+		"clear_exit": finish_raid("Clear")
+		"stairs": ui.review_descent()
 		"encounter": encounter.interact()
 		"chest":
 			open_chest(target.pos)
@@ -456,8 +463,14 @@ func _physics_process(delta: float) -> void:
 				if active_time - last_journal >= 5.0:
 					journal()
 	frame_camera(1.0 - exp(-delta * 15.0))
+	view.refresh_ground()
 	view.queue_redraw()
-	ui.refresh()
+	hud_elapsed += delta
+	if world != "Dungeon" or hud_elapsed >= 0.09:
+		hud_elapsed = 0.0
+		ui.refresh()
+	else:
+		ui.overlay.queue_redraw()
 
 func update_fog() -> void:
 	if last_fog_position.is_finite() and last_fog_position.distance_squared_to(pos) < 14.0 * 14.0:
@@ -468,7 +481,7 @@ func update_fog() -> void:
 	for y in range(-reach, reach + 1):
 		for x in range(-reach, reach + 1):
 			var tile := middle + Vector2i(x, y)
-			if x * x + y * y <= reach * reach and maze.open.has(tile) and maze.visible(pos, Maze.center_at(tile)):
+			if x * x + y * y <= reach * reach and not revealed.has(tile) and maze.open.has(tile) and maze.visible(pos, Maze.center_at(tile)):
 				revealed[tile] = true
 
 func _notification(what: int) -> void:

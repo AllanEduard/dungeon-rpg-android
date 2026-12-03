@@ -176,6 +176,9 @@ var pending_preview: Label
 var apply_points: Button
 var requested_panel := Vector2(650, 443)
 var notice: Label
+var party_toggle := Button.new()
+var party_scroll := ScrollContainer.new()
+var party_expanded := false
 var ally_status: Label
 var touch := -1
 var buttons := {}
@@ -271,7 +274,18 @@ func _ready() -> void:
 	place_text.size = Vector2(356, 30)
 	root.add_child(place_text)
 	ally_status = UiSkin.label("", 13, UiSkin.TEXT)
-	root.add_child(ally_status)
+	root.add_child(party_toggle)
+	party_toggle.hide()
+	UiSkin.button_styles(party_toggle)
+	party_toggle.pressed.connect(func():
+		party_expanded = not party_expanded
+		refresh())
+	root.add_child(party_scroll)
+	party_scroll.hide()
+	party_scroll.add_theme_stylebox_override("panel", UiSkin.inset(UiSkin.RECESSED))
+	party_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	party_scroll.add_child(ally_status)
+	ally_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	notice = UiSkin.label("", 15, UiSkin.TEXT)
 	notice.size = Vector2(470, 34)
 	notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -361,9 +375,11 @@ func layout_hud() -> void:
 	hud_wallet.position = hud_origin + Vector2(55, 52)
 	stamina_text.position = hud_origin + Vector2(73, 47)
 	ward_text.position = hud_origin + Vector2(183, 26)
-	ally_status.position = hud_origin + Vector2(6, 104)
+	party_toggle.size = Vector2(146, 44)
+	party_toggle.position = Vector2(view_safe.end.x - 154, view_safe.position.y + 165)
+	party_scroll.position = party_toggle.position + Vector2(-77, 44)
+	party_scroll.size = Vector2(223, minf(125, view_safe.size.y * 0.22))
 	ally_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	ally_status.size = Vector2(minf(690.0, view_safe.size.x - 260.0), 33)
 	locus_layout()
 	notice.position = Vector2(view_safe.get_center().x - notice.size.x * 0.5, view_safe.end.y - 66)
 	notice_coins.position = notice.position + Vector2(0, 27)
@@ -486,6 +502,8 @@ func combat_button_at(location: Vector2) -> String:
 	return ""
 
 func hud_tap_target(location: Vector2) -> Button:
+	if party_toggle.visible and party_toggle.get_global_rect().has_point(location):
+		return party_toggle
 	if profile_target.visible and profile_target.get_global_rect().has_point(location):
 		return profile_target
 	for key in MENU_TOUCH:
@@ -623,7 +641,8 @@ func refresh() -> void:
 	ward_text.visible = false
 	place_text.visible = status.visible
 	wallet_layout(dungeon)
-	ally_status.visible = dungeon and not game.blocked
+	party_toggle.visible = dungeon and not game.blocked
+	party_scroll.visible = party_toggle.visible and party_expanded
 	if in_game:
 		var location: String = game.world
 		if game.world == "Interior":
@@ -632,23 +651,23 @@ func refresh() -> void:
 			var left := maxf(0.0, Rules.GRACE - game.slot.raid.elapsed)
 			var timer := "%02d:%02d" % [floori(ceili(left) / 60.0), ceili(left) % 60] if left > 0.0 else "%.2f× corruption" % game.combat.multiplier()
 			if game.slot.raid.cleared:
-				timer = "Stairs open"
+				timer = "Dungeon cleared · Exit open" if game.slot.raid.floor == 4 else "Stairs open"
 			location = "%s  ·  %s F%d  ·  %s" % [game.content.levels[game.slot.raid.floor][0],
 				game.content.difficulties[game.slot.raid.difficulty], game.slot.raid.floor + 1, timer]
-			var names: PackedStringArray = game.combat.status_text(game.combat.player)
-			if game.combat.immune_remaining(game.combat.player) > 0.0:
-				names.remove_at(0)
-			for ally in game.slot.contracts:
-				if game.combat.party.get(ally.id, {}).get("group", "") != Expeditions.MAIN:
-					continue
-				var immune: float = game.combat.immune_remaining(game.combat.party.get(ally.id, {}))
-				var value := "%ds to rescue" % ceili(ally.down) if ally.down > 0.0 else "%d HP" % ceili(ally.hp)
-				if immune > 0.0:
-					value += " · %ds ward" % ceili(immune)
-				names.append("%s %s" % [ally.id, value])
-			for group in game.combat.groups.values():
-				names.append("%s %s" % [group.name, group.status])
-			ally_status.text = "  ·  ".join(names)
+			var parties: Dictionary = game.slot.raid.get("groups", {})
+			party_toggle.text = "%d %s  %s" % [parties.size(), "party" if parties.size() == 1 else "parties", "▴" if party_expanded else "▾"]
+			if party_scroll.visible:
+				var lines := PackedStringArray()
+				for id in parties:
+					var members := PackedStringArray(parties[id].members)
+					var main: bool = id == Expeditions.MAIN
+					var leader: String = "You" if main else game.combat.groups.get(id, {}).get("leader", "")
+					var state: String = game.combat.groups.get(id, {}).get("status", game.command)
+					for member in members:
+						if game.combat.contract(game.slot, member).get("down", 0.0) > 0.0:
+							state = "Member down"
+					lines.append("%s · %s\nLeader: %s\n%s" % [parties[id].name, state, leader, ", ".join(members)])
+				ally_status.text = "\n\n".join(lines)
 			var stamina: float = game.combat.stamina
 			stamina_text.text = "%d / %d STA" % [ceili(stamina), ceili(Rules.max_stamina(game.slot))]
 			var immune: float = game.combat.immune_remaining(game.combat.player)
@@ -1020,6 +1039,21 @@ func dungeon_gate() -> void:
 	button_on(footer, "Manage expedition", open_party.bind(dungeon_gate))
 	button_on(footer, "Review departure" if left == 0 else "Resets in %ds" % left, confirm_expedition, left == 0, true)
 
+func review_descent() -> void:
+	var raid: Dictionary = game.slot.raid
+	if raid.is_empty() or not raid.cleared or raid.floor >= 4:
+		return
+	open_panel("Floor %d cleared" % (raid.floor + 1), 605, 350)
+	var seconds := floori(raid.total + raid.elapsed)
+	inspect_line(rows, "%02d:%02d elapsed · %d deployed parties" % [floori(seconds / 60.0), seconds % 60, raid.groups.size()])
+	inspect_line(rows, "Enemies grow stronger on the next floor.")
+	inspect_line(rows, "Return scrolls  %d · Phoenix feathers  %d" % [game.slot.items.get(Items.RETURN, 0), game.slot.items.get(Items.FEATHER, 0)])
+	option("Back", close_panel)
+	button_on(footer, "Review status", open_profile.bind(review_descent))
+	button_on(footer, "Descend to Floor %d" % (raid.floor + 2), func():
+		close_panel()
+		game.change_floor(), true, true)
+
 func confirm_expedition() -> void:
 	open_panel("Confirm expedition", 760, 487)
 	var plan := Expeditions.plan(game.slot)
@@ -1034,6 +1068,7 @@ func confirm_expedition() -> void:
 		var roster := PackedStringArray(group.members)
 		if id == Expeditions.MAIN:
 			roster.insert(0, "You")
+		inspect_line(sheet, "%s · %d deployed" % ["Player-led" if id == Expeditions.MAIN else "Leader: " + str(group.get("leader", "")), roster.size()])
 		inspect_line(sheet, ", ".join(roster))
 	option("Back", dungeon_gate)
 	button_on(footer, "Depart for dungeon", game.raid_entry, game.time() >= game.slot.available_at, true)
@@ -1045,11 +1080,11 @@ func set_difficulty(index: int) -> void:
 		dungeon_gate()
 
 func pause_menu() -> void:
-	open_panel("Paused", 718, 438)
+	open_panel("Paused", 718, 438 if game.world == "Dungeon" else 338)
 	var actions := grid()
 	tile(actions, "Adventurer’s pack", "pack", "", inventory)
 	tile(actions, "Character profile", game.slot["class"], "", open_profile.bind(pause_menu), true, UiSkin.LINE, false, true)
-	tile(actions, "Audio settings", "sliders", "", audio_settings.bind(pause_menu))
+	tile(actions, "Audio & graphics", "sliders", "", audio_settings.bind(pause_menu))
 	tile(actions, "Controls", "book", "", controls_help.bind(pause_menu))
 	if game.world == "Dungeon":
 		tile(actions, "Map", "map", "", show_map.bind(pause_menu))
@@ -1101,6 +1136,7 @@ func show_result(raid_materials: Dictionary = {}) -> void:
 	retained.add_child(UiSkin.label("Retained", 14, UiSkin.GOOD))
 	retained.add_child(currency_row(result.coins, 16, 19))
 	var lost := inset_column(loot)
+	lost.get_parent().visible = result.lost_coins > 0 or not result.lost_materials.is_empty()
 	lost.add_child(UiSkin.label("Lost", 14, UiSkin.BAD))
 	lost.add_child(currency_row(result.lost_coins, 16, 19))
 	for item in raid_materials:
@@ -1285,7 +1321,7 @@ func continue_exploring() -> void:
 func inventory() -> void:
 	open_panel("Adventurer’s pack", 930, 500)
 	var headers := top_row()
-	for tab in ["Equipment", "Inventory", "Attributes"]:
+	for tab in ["Equipment", "Inventory"]:
 		button_on(headers, tab, choose_bag_tab.bind(tab), true, bag_tab == tab)
 	var filters := top_row()
 	var categories: Array = ["All slots"] + MarketRules.GEAR_SLOTS if bag_tab == "Equipment" else ["All items", "Consumables", "Materials"]
@@ -1483,7 +1519,7 @@ func switch_profile_tab(tab: String) -> void:
 		character_profile()
 
 func character_profile() -> void:
-	open_panel("Character profile", 882, 494)
+	open_panel("Character profile", 902, 510)
 	var bar := top_row()
 	for tab in ["Profile", "Attributes"]:
 		button_on(bar, tab, switch_profile_tab.bind(tab), true, tab == profile_tab)
@@ -1513,7 +1549,15 @@ func build_profile() -> void:
 	var identity := inset_column(overview, UiSkin.RECESSED, clampf(panel.size.x * 0.29, 212, 260))
 	identity.get_parent().size_flags_horizontal = Control.SIZE_FILL
 	identity.add_theme_constant_override("separation", 4)
-	identity.add_child(UiSkin.image(Art.portrait(job), 134))
+	var preview := Control.new()
+	preview.custom_minimum_size = Vector2(120, 78)
+	preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	identity.add_child(preview)
+	preview.draw.connect(func():
+		var feet := Vector2(preview.size.x * 0.5, 66)
+		game.view.update_equipment_index(snapshot)
+		game.view.actor_sprite(feet, job, Vector2.DOWN, 0, 1.85, Color.WHITE, preview)
+		game.view.draw_wearables(feet, Vector2.DOWN, 0, snapshot.equipped, job, 1.85, preview))
 	var name_label := UiSkin.title(snapshot.get("name", "Adventurer"), 21)
 	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	identity.add_child(name_label)
@@ -1528,26 +1572,30 @@ func build_profile() -> void:
 		var active: PackedStringArray = game.combat.status_text(game.combat.player)
 		if not active.is_empty():
 			inspect_line(identity, " · ".join(active), UiSkin.GOLD)
-	var equipment := VBoxContainer.new()
-	equipment.mouse_filter = Control.MOUSE_FILTER_PASS
-	equipment.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	overview.add_child(equipment)
-	equipment.add_child(UiSkin.title("Equipment", 21))
-	var deck := ChoiceGrid.new()
-	deck.column_limit = 4
-	deck.stretch_cards = true
-	deck.cell_size = Vector2(92, 94)
-	deck.icon_height = 43
-	equipment.add_child(deck)
-	for category in MarketRules.GEAR_SLOTS:
-		var gear := equipped_in(category)
-		var empty := gear.is_empty()
-		var icon: String = Art.gear_art({"slot": category, "class": job} if empty else gear)
-		var caption: String = "Empty" if empty else "%s · T%d" % [rarity_name(gear), gear.tier]
-		tile(deck, category, icon, caption, browse_profile_slot.bind(category, ""), true,
-			UiSkin.LINE if empty else UiSkin.RARITY[gear.rarity], not empty)
-	var combat_stats := HBoxContainer.new()
-	equipment.add_child(combat_stats)
+	identity.add_child(UiSkin.label("%d / %d EXP" % [snapshot.xp, Rules.xp_target(snapshot.level)], 14, UiSkin.GOLD))
+	identity.add_child(progress_meter(snapshot.xp, Rules.xp_target(snapshot.level)))
+	for categories in [["Helmet", "Armor", "Gloves", "Boots"], ["Weapon", "Shield", "Ring", "Necklace"]]:
+		var deck := ChoiceGrid.new()
+		deck.column_limit = 2
+		deck.stretch_cards = true
+		deck.cell_size = Vector2(90, 97)
+		deck.icon_height = 35
+		deck.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		overview.add_child(deck)
+		if categories[0] == "Helmet":
+			overview.move_child(deck, 0)
+		for category in categories:
+			var gear := equipped_in(category)
+			var empty := gear.is_empty()
+			var icon: String = Art.gear_art({"slot": category, "class": job} if empty else gear)
+			var caption: String = "Empty" if empty else "%s · T%d" % [rarity_name(gear), gear.tier]
+			if not empty and gear.upgrade:
+				caption += " +%d" % gear.upgrade
+			var card := tile(deck, category, icon, caption, browse_profile_slot.bind(category, ""), true,
+				UiSkin.LINE if empty else UiSkin.RARITY[gear.rarity], not empty)
+			if empty:
+				card.modulate = Color("#b2b2b2")
+	var combat_stats := top_row()
 	value_line(combat_stats, "sword", "Attack", str(roundi(game.combat.base_attack(snapshot, job, true))))
 	value_line(combat_stats, "shield", "Defense", str(roundi(game.combat.defense_rating(snapshot))))
 
@@ -1682,9 +1730,9 @@ func refresh_allocation() -> void:
 	var remaining := remaining_points()
 	pending_summary.text = "%d points available" % remaining
 	for stat in Rules.ATTRIBUTES:
-		var total: int = 10 + game.slot.attributes.get(stat, 0)
+		var total: int = 10 + Rules.attribute(game.slot, stat)
 		var added: int = pending.get(stat, 0)
-		pending_labels[stat].text = str(total) if added == 0 else "%d › %d" % [total, total + added]
+		pending_labels[stat].text = str(total) if added == 0 else "%d → %d (+%d)" % [total, total + added, added]
 		if pending_add.has(stat):
 			pending_add[stat].disabled = remaining <= 0
 			pending_remove[stat].disabled = added <= 0
@@ -1696,7 +1744,7 @@ func refresh_allocation() -> void:
 		preview.attributes = game.slot.attributes.duplicate()
 		for stat in pending:
 			Rules.add(preview.attributes, stat, pending[stat])
-		pending_preview.text = "After applying  ·  Max HP %d  ·  Max stamina %d  ·  Attack %d  ·  Defense %d" % [
+		pending_preview.text += "\nAfter applying  ·  Max HP %d  ·  Max stamina %d  ·  Attack %d  ·  Defense %d" % [
 			Rules.max_hp(preview), Rules.max_stamina(preview),
 			game.combat.base_attack(preview, preview["class"], true), game.combat.defense_rating(preview)]
 	if is_instance_valid(apply_points):
@@ -1753,14 +1801,15 @@ func gear_details(side: VBoxContainer, gear: Dictionary, context: String, action
 	inspect_line(side, "%s  ·  Tier %d  ·  +%d upgrade" % [rarity_name(gear), gear.tier, gear.upgrade], shade)
 	var compatible: bool = gear["class"] == game.slot["class"] and gear.required <= game.slot.level
 	inspect_line(side, "%s required  ·  Level %d" % [gear["class"], gear.required], UiSkin.MUTED if compatible else UiSkin.BAD)
-	if context == "Upgrade":
-		describe_upgrade(side, gear, actions)
-		return
 	var attack := MarketRules.attack_bonus(gear)
 	var defense := MarketRules.defense_bonus(gear)
 	value_line(side, "sword", "Attack bonus", "+%d" % attack)
 	value_line(side, "shield", "Defense bonus", "+%d" % defense)
-	inspect_line(side, "Rolled modifier  +%d" % gear.bonus)
+	inspect_line(side, "Raw attack %d  ·  Raw defense %d" % [MarketRules.raw_stat(gear, true), MarketRules.raw_stat(gear, false)])
+	if gear.bonus > 0:
+		inspect_line(side, "Legacy bonus  +%d" % gear.bonus)
+	for stat in gear.get("modifiers", {}):
+		inspect_line(side, "%s  +%d" % [ATTRIBUTES[stat], gear.modifiers[stat]])
 	if gear.enchant > 0:
 		inspect_line(side, "Enchantment  +%d" % gear.enchant, UiSkin.GOLD)
 	var previous := equipped_in(gear.slot)
@@ -1771,9 +1820,16 @@ func gear_details(side: VBoxContainer, gear: Dictionary, context: String, action
 		inspect_line(side, "Compared with equipped gear", UiSkin.TEXT)
 		comparison_line(side, "sword", "Attack", attack - MarketRules.attack_bonus(previous))
 		comparison_line(side, "shield", "Defense", defense - MarketRules.defense_bonus(previous))
+		for attribute in Rules.ATTRIBUTES:
+			var current: int = previous.get("modifiers", {}).get(attribute, 0)
+			var selected: int = gear.get("modifiers", {}).get(attribute, 0)
+			if current or selected:
+				inspect_line(side, "%s  %d → %d (%+d)" % [ATTRIBUTES[attribute], current, selected, selected - current])
 	else:
 		inspect_line(side, "Equipment slot empty")
 	match context:
+		"Upgrade":
+			describe_upgrade(side, gear, actions)
 		"inventory", "profile":
 			if game.slot.overflow.has(gear):
 				inspect_line(actions, "Collect this gear from the Home reward chest.")
@@ -1792,14 +1848,15 @@ func gear_details(side: VBoxContainer, gear: Dictionary, context: String, action
 			if equipped_item(gear):
 				inspect_line(actions, "Unequip this item before dismantling.")
 		"Enchant":
-			inspect_line(actions, "Requires 1 Ancient Bone")
+			var bones := MarketRules.enchant_bones(gear)
+			inspect_line(actions, "Ancient Bone  %d / %d" % [game.slot.items.get("Ancient Bone", 0), bones])
 			coin_line(actions, "Fee", Economy.ENCHANT)
 			var problem := ""
 			if gear.enchant > 0:
 				problem = "Already enchanted"
 			elif gear["class"] != game.slot["class"]:
 				problem = "Requires " + gear["class"]
-			elif game.slot.bronze < Economy.ENCHANT or game.slot.items.get("Ancient Bone", 0) < 1:
+			elif game.slot.bronze < Economy.ENCHANT or game.slot.items.get("Ancient Bone", 0) < bones:
 				problem = "Needs bronze and an Ancient Bone"
 			button_on(actions, "Enchant" if problem.is_empty() else problem, gear_operation.bind(gear.id, "Enchant"), problem.is_empty())
 
@@ -1915,7 +1972,7 @@ func service() -> void:
 		2:
 			tile(deck, "Buy gear", "sword", "Rotating stock", gear_offers)
 			tile(deck, "Sell loot", "coin", "Upgrade materials", sell)
-			tile(deck, "Craft weapon", "hammer", "2 Slime Gel", craft, true, UiSkin.LINE, false, false, Economy.CRAFT_WEAPON)
+			tile(deck, "Craft weapon", "hammer", "4 Slime Gel", craft, true, UiSkin.LINE, false, false, Economy.CRAFT_WEAPON)
 			tile(deck, "Upgrade", "fire", "View your gear", open_gear_browser.bind("Upgrade"))
 			tile(deck, "Dismantle", "ore", "Recover material", open_gear_browser.bind("Dismantle"))
 		3:
@@ -1964,15 +2021,28 @@ func npc_dialogue(index: int) -> void:
 	text_stack.add_child(dialogue)
 
 func recipes() -> void:
-	open_panel("Brew supplies", 672, 365)
+	open_panel("Brew supplies", 820, 448)
 	var deck := grid()
 	for item in Items.RECIPES:
 		var recipe: Array = Items.RECIPES[item]
-		var cost := "%d × %s" % [recipe[1], recipe[0]]
-		tile(deck, item, Art.item_icon(item), cost, brew.bind(item),
-			game.slot.items.get(recipe[0], 0) >= recipe[1] and game.slot.bronze >= recipe[2],
+		var cost := "%s  %d / %d" % [recipe[0], game.slot.items.get(recipe[0], 0), recipe[1]]
+		tile(deck, item, Art.item_icon(item), cost, inspect_recipe.bind(item), true,
 			UiSkin.LINE, false, false, recipe[2] if recipe[2] else -1)
 	option("Back", service)
+
+func inspect_recipe(item: String) -> void:
+	var recipe: Array = Items.RECIPES[item]
+	var held: int = game.slot.items.get(recipe[0], 0)
+	open_panel(item, 629, 398)
+	illustrated_line(rows, Art.item_icon(item), item, item_description(item), 46)
+	value_line(rows, Art.item_icon(recipe[0]), recipe[0], "%d / %d" % [held, recipe[1]])
+	coin_line(rows, "Brewing fee", recipe[2])
+	if held < recipe[1]:
+		info("Missing %d %s." % [recipe[1] - held, recipe[0]])
+	if game.slot.bronze < recipe[2]:
+		coin_line(rows, "Still needed", recipe[2] - game.slot.bronze)
+	option("Back", recipes)
+	button_on(footer, "Brew ×1", brew.bind(item), held >= recipe[1] and game.slot.bronze >= recipe[2], true)
 
 func open_gear_browser(context: String) -> void:
 	gear_context = context
@@ -1985,7 +2055,7 @@ func select_gear_piece(id: String) -> void:
 
 func gear_browser() -> void:
 	var equipment := owned_gear()
-	var width := 670 if gear_context == "Upgrade" and equipment.size() <= 3 else 843
+	var width := 885
 	open_panel(gear_context + " equipment", width, 454)
 	if equipment.is_empty():
 		info("You have no equipment in your pack.")
@@ -2011,6 +2081,36 @@ func switch_storage(withdraw: bool) -> void:
 	storage_withdraw = withdraw
 	storage()
 
+var storage_sort := "Name"
+
+func change_storage_sort(value: String) -> void:
+	storage_sort = value
+	storage()
+
+func storage_value(piece: Dictionary) -> int:
+	match storage_sort:
+		"Rarity": return piece.rarity
+		"Tier": return piece.tier
+		"Upgrade": return piece.upgrade
+		"Attack": return MarketRules.attack_bonus(piece)
+		"Defense": return MarketRules.defense_bonus(piece)
+	return piece.get("modifiers", {}).get(storage_sort, 0)
+
+func inspect_storage_piece(piece: Dictionary, withdraw: bool) -> void:
+	var previous_offset := scroll.scroll_vertical
+	open_panel(gear_display_name(piece), 620, 475)
+	gear_details(rows, piece, "Storage")
+	var full: bool = withdraw and game.slot.gear.size() >= MarketRules.GEAR_CAPACITY
+	if full:
+		info("Pack equipment is full.")
+	var back_to_storage := func():
+		storage()
+		restore_scroll(scroll, previous_offset)
+	option("Back", back_to_storage)
+	button_on(footer, "Withdraw" if withdraw else "Deposit", func():
+		move_storage_gear(piece.id, withdraw)
+		restore_scroll(scroll, previous_offset), not full, true)
+
 func storage() -> void:
 	open_panel("Home Storage", 846, 506)
 	var tabs := top_row()
@@ -2035,11 +2135,25 @@ func storage() -> void:
 			var available := HomeStorage.stack_limit(game.slot, item, storage_withdraw) > 0
 			tile(deck, item, Art.item_icon(item), "×%d" % source[item], storage_quantity.bind(item, storage_withdraw), available)
 	if not equipment.is_empty():
-		rows.add_child(UiSkin.title("Equipment", 17))
-		var deck := storage_grid()
-		for piece in equipment:
-			tile(deck, gear_short_name(piece), Art.gear_art(piece), rarity_name(piece),
-				move_storage_gear.bind(piece.id, storage_withdraw), true, UiSkin.RARITY[piece.rarity])
+		dropdown(tabs, ["Name", "Rarity", "Tier", "Upgrade", "Attack", "Defense"] + Rules.ATTRIBUTES, storage_sort, change_storage_sort, 134)
+		for category in MarketRules.GEAR_SLOTS:
+			var pieces := equipment.filter(func(piece): return piece.slot == category)
+			if pieces.is_empty():
+				continue
+			rows.add_child(UiSkin.title(category, 17))
+			pieces.sort_custom(func(a, b):
+				if a.get("favorite", false) != b.get("favorite", false):
+					return a.get("favorite", false)
+				if storage_sort == "Name" and gear_display_name(a) != gear_display_name(b):
+					return gear_display_name(a) < gear_display_name(b)
+				if storage_value(a) != storage_value(b):
+					return storage_value(a) > storage_value(b)
+				return str(a.id) < str(b.id))
+			var deck := storage_grid()
+			for piece in pieces:
+				var stats := "ATK %d · DEF %d" % [MarketRules.attack_bonus(piece), MarketRules.defense_bonus(piece)]
+				deck.choice(gear_display_name(piece), Art.icon(Art.gear_art(piece)), "%s T%d" % [rarity_name(piece), piece.tier],
+					click_for.bind(panel, inspect_storage_piece.bind(piece, storage_withdraw)), true, UiSkin.RARITY[piece.rarity], false, false, [stats])
 	if storage_withdraw and not game.slot.overflow.is_empty():
 		rows.add_child(UiSkin.title("Protected rewards", 17))
 		var deck := storage_grid()
@@ -2053,7 +2167,7 @@ func storage() -> void:
 
 func storage_grid() -> GridContainer:
 	var deck := grid()
-	deck.cell_size = Vector2(115, 100)
+	deck.cell_size = Vector2(139, 130)
 	deck.stretch_cards = true
 	return deck
 
@@ -2389,10 +2503,10 @@ func sell_panel() -> void:
 	if sale_item not in catalog:
 		sale_item = catalog.keys().front()
 		sale_quantity = 1
-	button_on(footer, "Bulk select", set_sale_bulk.bind(not sale_bulk), true, sale_bulk)
+	button_on(footer, "Bulk select", bulk_choices, true, sale_bulk)
 	if sale_bulk:
 		var tools := top_row()
-		button_on(tools, "Select all", select_all_sale)
+		button_on(tools, "Quick selection", bulk_choices)
 		button_on(tools, "Clear selection", clear_sale_selection, not sale_selection.is_empty())
 		var quote := MarketRules.sale_quote(game.slot, merchant, sale_selection)
 		if not quote.is_empty():
@@ -2415,7 +2529,7 @@ func sell_panel() -> void:
 		gear_details(sheet, line.gear, "Merchant")
 	else:
 		inspect_line(sheet, item_description(line.item))
-	coin_line(sheet, "Each", line.unit)
+	coin_line(sheet, "Sell value each", line.unit)
 	var controls := detail_action_row
 	var quantity := HBoxContainer.new()
 	controls.add_child(quantity)
@@ -2429,6 +2543,43 @@ func sell_panel() -> void:
 	else:
 		coin_line(controls, "Total", line.unit * sale_quantity)
 		button_on(footer, "Review sale", review_sale.bind({sale_item: sale_quantity}), true, true)
+
+func bulk_choices() -> void:
+	var dialog := open_dialog("Bulk select")
+	if dialog == null:
+		return
+	var choices := ["Lower-tier common gear", "Duplicate equipment"] if game.building == 4 else ["Monster drops"]
+	for choice in choices:
+		button_on(dialog, choice, func():
+			dismiss_confirmation()
+			select_sale_group(choice))
+	button_on(dialog, "Clear selection", func():
+		dismiss_confirmation()
+		clear_sale_selection())
+	button_on(dialog_actions(dialog), "Cancel", dismiss_confirmation)
+
+func select_sale_group(choice: String) -> void:
+	sale_bulk = true
+	sale_selection.clear()
+	var catalog := MarketRules.sellable(game.slot, game.building)
+	var seen := {}
+	for key in catalog:
+		var row: Dictionary = catalog[key]
+		if row.has("item"):
+			if choice == "Monster drops" and Economy.MATERIAL_RESALE.has(row.item):
+				sale_selection[key] = row.quantity
+			continue
+		var gear: Dictionary = row.gear
+		if choice == "Duplicate equipment":
+			var signature := JSON.stringify([gear["class"], gear.slot, gear.tier, gear.rarity, gear.upgrade, gear.enchant, gear.bonus, gear.get("modifiers", {})])
+			if seen.has(signature):
+				sale_selection[key] = 1
+			seen[signature] = true
+		elif gear.rarity == 0 and game.slot.gear.any(func(other):
+				return other["class"] == gear["class"] and other.slot == gear.slot and other.tier > gear.tier):
+			sale_selection[key] = 1
+	sale_quantity = sale_selection.get(sale_item, 1)
+	sell_panel()
 
 func set_sale_bulk(enabled: bool) -> void:
 	sale_bulk = enabled
@@ -2517,17 +2668,22 @@ func buyback_panel() -> void:
 	var epoch := MarketRules.window(game.time())
 	open_panel("Buyback", 760, 470)
 	coin_line(top_row(), "Wallet", game.slot.bronze)
-	info("Recover items from this merchant until the next restock.")
+	var left: int = Rules.WINDOW - game.time() % Rules.WINDOW
+	info("Buy back at the original sale value. Restock in %02d:%02d." % [floori(left / 60.0), left % 60])
 	var found := false
 	var saved: Dictionary = game.slot.get("buyback", {})
 	if saved.get("epoch", -1) == epoch:
-		for id in saved.entries:
+		var newest: Array = saved.entries.keys()
+		newest.reverse()
+		for id in newest:
 			var entry: Dictionary = saved.entries[id]
 			if entry.merchant != merchant:
 				continue
 			found = true
 			var sheet := inset_column(rows)
 			illustrated_line(sheet, sale_icon(entry), sale_name(entry), "Quantity %d" % entry.quantity, 28)
+			if entry.has("gear"):
+				gear_details(sheet, entry.gear, "Buyback")
 			coin_line(sheet, "Original sale price", entry.price)
 			button_on(sheet, "Buy back", confirm_buyback.bind(merchant, id, entry, epoch), game.slot.bronze >= entry.price)
 	if not found:
@@ -2585,10 +2741,10 @@ func gear_operation(id: String, operation: String, in_profile: bool = false) -> 
 			"Protect":
 				gear.favorite = not gear.get("favorite", false)
 			"Enchant":
-				if gear.enchant >= 1 or gear["class"] != next["class"] or next.items.get("Ancient Bone", 0) < 1 or not Rules.spend(next, Economy.ENCHANT):
+				if gear.enchant >= 1 or gear["class"] != next["class"] or next.items.get("Ancient Bone", 0) < MarketRules.enchant_bones(gear) or not Rules.spend(next, Economy.ENCHANT):
 					message_in_panel("Need compatible gear, bronze and an Ancient Bone.")
 					return
-				Rules.use(next, "Ancient Bone")
+				Rules.add(next.items, "Ancient Bone", -MarketRules.enchant_bones(gear))
 				gear.enchant = 4
 		if not game.commit(next):
 			return
@@ -2606,10 +2762,10 @@ func gear_operation(id: String, operation: String, in_profile: bool = false) -> 
 
 func craft() -> void:
 	var next: Dictionary = game.slot.duplicate(true)
-	if next.gear.size() >= MarketRules.GEAR_CAPACITY or next.items.get("Slime Gel", 0) < 2 or not Rules.spend(next, Economy.CRAFT_WEAPON):
+	if next.gear.size() >= MarketRules.GEAR_CAPACITY or next.items.get("Slime Gel", 0) < 4 or not Rules.spend(next, Economy.CRAFT_WEAPON):
 		message_in_panel("Check pack space, funds and Slime Gel.")
 		return
-	Rules.add(next.items, "Slime Gel", -2)
+	Rules.add(next.items, "Slime Gel", -4)
 	var gear := MarketRules.roll_gear(game.rng, 1, 0, next["class"], "crafted-%d" % next.revision)
 	gear.slot = "Weapon"
 	MarketRules.award_gear(next, gear)
@@ -2697,7 +2853,7 @@ func party_management() -> void:
 	var count := Expeditions.deployed(plan).size()
 	var overview := top_row()
 	overview.add_child(UiSkin.image(Art.icon("guild_party"), 28, 28))
-	overview.add_child(UiSkin.label("Contracted  %d     ·     Deployed  %d / %d     ·     Reserve  %d" % [
+	overview.add_child(UiSkin.label("Companions %d  ·  Entrants %d / %d (includes you)  ·  Reserve %d" % [
 		game.slot.contracts.size(), count + 1, Expeditions.MAX_PARTIES * Expeditions.PARTY_SIZE, game.slot.contracts.size() - count], 16, UiSkin.GOLD))
 	var cards := GridContainer.new()
 	cards.columns = 2
@@ -2749,7 +2905,7 @@ func party_management() -> void:
 	inspect_line(side, "Expedition scaling · %d deployed" % (count + 1), UiSkin.GOLD)
 	var factors := Expeditions.factors(count + 1)
 	for pair in [["Monster count", factors.x], ["Monster health", factors.y], ["Monster damage", factors.z], ["Boss health", factors.w]]:
-		inspect_line(side, "%s   ×%.3f" % pair)
+		inspect_line(side, "%s   ×%.2f" % pair)
 	option("Back", expedition_return)
 	button_on(footer, "New party", party_name_dialog.bind(""))
 	button_on(footer, "Roster", expedition_roster)
@@ -2862,7 +3018,7 @@ func expedition_roster() -> void:
 		var leader: String = game.slot.expedition_parties.get(id, {}).get("leader", "")
 		var count := "%d / %d members" % [members.size() + int(main), Expeditions.PARTY_SIZE]
 		var section := inset_column(rows)
-		var state := ("Ready" if main else "Deployed") if deploy.has(id) else "Reserve"
+		var state := "Ready" if deploy.has(id) else "Reserve"
 		roster_header(section, Expeditions.party_name(game.slot, id), "crown" if main else "banner",
 			count, state, deploy.has(id))
 		var deck := roster_grid(section)
@@ -2962,6 +3118,9 @@ func contract_details(id: String, from_party: bool) -> void:
 	copy.size_flags_stretch_ratio = 2.0
 	illustrated_line(copy, CLASS_ICONS[job], job, CLASS_ROLES[job], 27)
 	var status_text := "Under contract" if hired else "Available for hire"
+	if hired:
+		var party_id := Expeditions.group_for(game.slot, id)
+		status_text += " · " + (Expeditions.party_name(game.slot, party_id) if not party_id.is_empty() else "Reserve")
 	if hired and entry.down > 0.0:
 		status_text += " · Downed"
 	inspect_line(copy, status_text + "  •  Scales with your Lv. %d" % game.slot.level, UiSkin.GOLD)
@@ -3577,7 +3736,10 @@ func abandon_quest(id: String) -> void:
 			quests()
 
 func audio_settings(back: Callable) -> void:
-	open_panel("Audio settings", 600, 335)
+	open_panel("Audio & graphics", 640, 445)
+	var quality_row := top_row()
+	quality_row.add_child(UiSkin.label("Combat graphics", 16))
+	dropdown(quality_row, ["Performance", "Balanced", "High"], game.audio.quality, game.audio.set_quality, 188)
 	for key in ["Ambience", "Effects"]:
 		var column := inset_column(rows)
 		var heading := UiSkin.title(key, 17)

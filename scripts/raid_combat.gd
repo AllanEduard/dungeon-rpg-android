@@ -179,7 +179,7 @@ func observe(position: Vector2, id: String) -> void:
 	for y in range(-4, 5):
 		for x in range(-4, 5):
 			var cell := tile + Vector2i(x, y)
-			if x * x + y * y <= 16 and game.maze.open.has(cell) and game.maze.visible(position, Maze.center_at(cell)):
+			if x * x + y * y <= 16 and not game.revealed.has(cell) and game.maze.open.has(cell) and game.maze.visible(position, Maze.center_at(cell)):
 				game.revealed[cell] = true
 
 func discover_boss(group: Dictionary, staging: Vector2) -> void:
@@ -211,6 +211,9 @@ func choose_room(group: Dictionary, position: Vector2) -> void:
 			reservations[other.room] = true
 	for room in game.maze.rooms:
 		if visited_rooms.has(room) or game.revealed.has(room) or reservations.has(room) or room == game.maze.boss:
+			continue
+		var offset: Vector2i = (room - origin).abs()
+		if maxi(offset.x, offset.y) + 1 >= distance:
 			continue
 		var route := logic_grid.get_id_path(origin, room)
 		if not route.is_empty() and route.size() < distance:
@@ -708,11 +711,11 @@ func base_attack(snapshot: Dictionary, job: String, is_player: bool) -> float:
 	for gear in snapshot.gear:
 		if snapshot.equipped.get(gear.slot, "") == gear.id:
 			equipped_bonus += MarketRules.attack_bonus(gear)
-	var invested: int = snapshot.attributes.get(stat, 0) if is_player else (snapshot.level - 1) * 2
+	var invested: int = Rules.attribute(snapshot, stat) if is_player else (snapshot.level - 1) * 2
 	return 30.0 + invested * 2.0 + (snapshot.level - 1) * 2.0 + equipped_bonus
 
 func attack_power(job: String, is_player: bool, id: String = "") -> float:
-	last_attack_critical = game.rng.randf() < minf(0.6, 0.05 + game.slot.attributes.get("LUK", 0) * 0.003)
+	last_attack_critical = game.rng.randf() < minf(0.6, 0.05 + Rules.attribute(game.slot, "LUK") * 0.003)
 	return (base_attack(game.slot, job, is_player) + gear_contribution(game.slot, id, true)) * (1.5 if last_attack_critical else 1.0)
 
 func gear_contribution(snapshot: Dictionary, id: String, attack: bool) -> int:
@@ -728,7 +731,7 @@ func gear_contribution(snapshot: Dictionary, id: String, attack: bool) -> int:
 	return total
 
 func defense_rating(snapshot: Dictionary) -> float:
-	var defense: float = 10.0 + snapshot.attributes.get("VIT", 0)
+	var defense: float = 10.0 + Rules.attribute(snapshot, "VIT")
 	for gear in snapshot.gear:
 		if gear.id == snapshot.equipped.get(gear.slot, ""):
 			defense += MarketRules.defense_bonus(gear)
@@ -843,9 +846,6 @@ func hit_enemy(enemy: Dictionary, raw: float, source: String = "", critical: boo
 		Achievements.add(next, "floors")
 		raid.bosses += 1
 		raid.cleared = true
-		if raid.floor == 4:
-			game.finish_raid("Clear", next)
-			return
 	complete_kill(next, enemy, scale)
 
 func award_raid_gear(next: Dictionary, scale: float, source: String,
@@ -855,8 +855,8 @@ func award_raid_gear(next: Dictionary, scale: float, source: String,
 	while rng.randf() < 0.18:
 		tier += 1
 	var weights := PackedFloat32Array(MarketRules.RARITY_WEIGHTS)
-	var rarity_boost := minf(4.0, 1.0 + raid.floor * 0.12 + raid.difficulty * 0.2
-		+ (scale - 1.0) * 0.2 + next.attributes.get("LUK", 0) * 0.01 + quality_bonus)
+	var rarity_boost := minf(1.80, 1.0 + raid.floor * 0.12 + raid.difficulty * 0.2
+		+ (scale - 1.0) * 0.2 + Rules.attribute(next, "LUK") * 0.01 + quality_bonus)
 	for rarity_index in range(1, weights.size()):
 		weights[rarity_index] *= rarity_boost
 	var rarity := rng.rand_weighted(weights)
@@ -890,7 +890,7 @@ func complete_kill(next: Dictionary, enemy: Dictionary, scale: float) -> void:
 		game.audio.play_sound("loot")
 		if enemy.boss:
 			game.frozen_corruption = scale
-			game.notify_user("Boss defeated. Find the stairs in the chamber.")
+			game.notify_user("Dungeon cleared! Collect loot, then use the exit." if next.raid.floor == 4 else "Boss defeated. Find the stairs in the chamber.")
 	else:
 		game.lock_for_retry(func(): complete_kill(next, enemy, scale))
 

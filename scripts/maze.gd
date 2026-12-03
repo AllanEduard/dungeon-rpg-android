@@ -90,8 +90,11 @@ func _init(seed_value: int, floor_index: int, party_size: int = 1) -> void:
 		if not arena.has_point(tile):
 			approach_grid.set_point_solid(tile, false)
 
+var locations: Array[Vector2i] = []
+
 func staging_tiles() -> Array[Vector2i]:
-	var locations: Array[Vector2i] = []
+	if not locations.is_empty():
+		return locations
 	var direction := arena_entry_direction
 	var length := (arena.size.x if direction.x != 0 else arena.size.y) / 2.0
 	var first := boss + direction * ceili(length)

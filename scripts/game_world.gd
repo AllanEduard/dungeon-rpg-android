@@ -16,6 +16,29 @@ const INK := Color("#171d25")
 const PAPER := Color("#ffe4ad")
 
 var game
+var ground := Node2D.new()
+var ground_maze: DungeonMaze
+var ground_region := Rect2i()
+var ground_visible_count := -1
+var ground_torches := PackedVector2Array()
+
+func _ready() -> void:
+	ground.show_behind_parent = true
+	add_child(ground)
+	ground.draw.connect(draw_ground)
+
+func refresh_ground() -> void:
+	ground.visible = game.world == "Dungeon"
+	if not ground.visible:
+		return
+	var bounds := visibility_bounds()
+	var region := Rect2i(Maze.tile_at(bounds.position), Maze.tile_at(bounds.end) - Maze.tile_at(bounds.position) + Vector2i.ONE)
+	if game.maze != ground_maze or region != ground_region or game.revealed.size() != ground_visible_count:
+		ground_maze = game.maze
+		ground_region = region
+		ground_visible_count = game.revealed.size()
+		ground.queue_redraw()
+
 var counter_icons: Array[Texture2D] = []
 var fallen: Array[Dictionary] = []
 var effects := CombatVisuals.new()
@@ -120,9 +143,14 @@ func draw_interior() -> void:
 	draw_texture_rect_region(ROOMS, Rect2(0, 0, 960, 540), source)
 	var counter: Rect2 = game.layout.counters[index]
 	actor_sprite(Vector2(counter.get_center().x, counter.position.y - 3), Art.NPC_KEYS[index], Vector2.DOWN, motion_frame(Art.IDLE, 1.5), 1.05)
-	draw_rect(counter, Color("#3c2f2e"))
-	draw_rect(Rect2(counter.position + Vector2(2, 2), counter.size - Vector2(4, 9)), Color("#8b654e"))
-	draw_rect(Rect2(counter.position + Vector2(2, 3), Vector2(counter.size.x - 4, 3)), Color("#bd8e60"))
+	var surfaces := [Color("#986e4e"), Color("#8e6950"), Color("#666063"), Color("#68574b"), Color("#835941"), Color("#625171")]
+	var surface: Color = surfaces[index]
+	draw_rect(counter, surface.darkened(0.60))
+	draw_rect(Rect2(counter.position + Vector2(2, 2), counter.size - Vector2(4, 9)), surface)
+	draw_rect(Rect2(counter.position + Vector2(2, 3), Vector2(counter.size.x - 4, 3)), surface.lightened(0.26))
+	for panel_x in range(7, int(counter.size.x) - 10, 21):
+		draw_rect(Rect2(counter.position + Vector2(panel_x, 10), Vector2(16, counter.size.y - 15)), surface.darkened(0.24))
+		draw_rect(Rect2(counter.position + Vector2(panel_x + 4, 13), Vector2(5, 2)), Color("#cca66c"))
 	draw_texture_rect(counter_icons[index],
 		Rect2(counter.position + Vector2(10, 1), Vector2(22, 22)), false)
 
@@ -156,16 +184,15 @@ func draw_encounter() -> void:
 			if not claimed:
 				draw_texture_rect(cache_mark, Rect2(at + Vector2(-7, -13), Vector2(14, 14)), false, Color("#d1ddb0"))
 
-func draw_dungeon() -> void:
+func draw_ground() -> void:
+	if game.world != "Dungeon" or game.maze == null:
+		return
 	var floor_index: int = game.slot.raid.floor
 	var base: Color = THEMES[floor_index]
-	var center := Maze.tile_at(game.pos)
-	var viewport := get_viewport_rect().size
 	var visible_world := visibility_bounds()
-	var horizontal := ceili(viewport.x / (2 * Maze.TILE)) + 2
-	var vertical := ceili(viewport.y / (2 * Maze.TILE)) + 2
-	for y in range(center.y - vertical, center.y + vertical + 1):
-		for x in range(center.x - horizontal, center.x + horizontal + 1):
+	ground_torches.clear()
+	for y in range(ground_region.position.y, ground_region.end.y):
+		for x in range(ground_region.position.x, ground_region.end.x):
 			var tile := Vector2i(x, y)
 			if not game.revealed.has(tile):
 				continue
@@ -173,37 +200,45 @@ func draw_dungeon() -> void:
 			var arena_tile: bool = game.maze.arena.has_point(tile)
 			var stone := base.lerp(Color("#573f48"), 0.52) if arena_tile else base
 			var pattern := absi(x * 13 + y * 31) % 8
-			draw_texture_rect_region(MASONRY, Rect2(position, Vector2.ONE * Maze.TILE),
+			ground.draw_texture_rect_region(MASONRY, Rect2(position, Vector2.ONE * Maze.TILE),
 				Rect2(pattern * 32, floor_index * 32, 32, 32), Color("#e0b6aa") if arena_tile else Color.WHITE)
 			if not game.maze.open.has(tile + Vector2i.UP):
-				draw_rect(Rect2(position, Vector2(32, 8)), base.darkened(0.28))
-				draw_rect(Rect2(position, Vector2(31, 4)), base.lightened(0.23))
-				draw_line(position + Vector2(1, 1), position + Vector2(29, 1), base.lightened(0.36))
+				ground.draw_rect(Rect2(position, Vector2(32, 8)), base.darkened(0.28))
+				ground.draw_rect(Rect2(position, Vector2(31, 4)), base.lightened(0.23))
+				ground.draw_line(position + Vector2(1, 1), position + Vector2(29, 1), base.lightened(0.36))
 			if not game.maze.open.has(tile + Vector2i.LEFT):
-				draw_rect(Rect2(position, Vector2(4, 32)), base.darkened(0.35))
+				ground.draw_rect(Rect2(position, Vector2(4, 32)), base.darkened(0.35))
 			if absi(x * 31 + y * 53) % 19 == 0:
-				draw_rect(Rect2(position + Vector2(10, 12), Vector2(13, 5)), stone.lightened(0.18))
+				ground.draw_rect(Rect2(position + Vector2(10, 12), Vector2(13, 5)), stone.lightened(0.18))
 			if absi(x * 17 + y * 11) % (13 if arena_tile else 23) == 0 and not game.maze.open.has(tile + Vector2i.UP):
-				draw_torch(position + Vector2(16, 10))
+				ground_torches.append(position + Vector2(16, 10))
 	for pillar in game.maze.pillars:
+		if not visible_world.has_point(Maze.center_at(pillar)):
+			continue
 		if game.revealed.has(pillar + Vector2i.LEFT) or game.revealed.has(pillar + Vector2i.RIGHT):
 			var foot := Maze.center_at(pillar)
-			draw_rect(Rect2(foot - Vector2(14, 30), Vector2(28, 43)), Color("#241e25"))
-			draw_rect(Rect2(foot - Vector2(10, 29), Vector2(20, 34)), base.lightened(0.33))
-			draw_rect(Rect2(foot - Vector2(11, 30), Vector2(22, 7)), base.lightened(0.50))
-			draw_torch(foot + Vector2(0, -18))
+			ground.draw_rect(Rect2(foot - Vector2(14, 30), Vector2(28, 43)), Color("#241e25"))
+			ground.draw_rect(Rect2(foot - Vector2(10, 29), Vector2(20, 34)), base.lightened(0.33))
+			ground.draw_rect(Rect2(foot - Vector2(11, 30), Vector2(22, 7)), base.lightened(0.50))
+			ground_torches.append(foot + Vector2(0, -18))
+
+func draw_dungeon() -> void:
+	var floor_index: int = game.slot.raid.floor
+	var visible_world := visibility_bounds()
+	for torch in ground_torches:
+		draw_torch(torch)
 	for chest in game.chests:
-		if game.revealed.has(Maze.tile_at(chest)):
+		if visible_world.has_point(chest) and game.revealed.has(Maze.tile_at(chest)):
 			chest_sprite(chest, false)
 	for chest in game.opened_chests:
-		if game.revealed.has(Maze.tile_at(chest)):
+		if visible_world.has_point(chest) and game.revealed.has(Maze.tile_at(chest)):
 			chest_sprite(chest, true)
 	draw_encounter()
 	if game.slot.raid.cleared:
 		var stairs := Maze.center_at(game.maze.stairs)
 		for index in range(5):
 			draw_rect(Rect2(stairs + Vector2(-14, index * 5 - 12), Vector2(28, 4)), PAPER.darkened(index * 0.15))
-		title_at("Stairs", stairs + Vector2(0, -22))
+		title_at("Dungeon exit" if floor_index == 4 else "Stairs", stairs + Vector2(0, -22))
 	for index in range(fallen.size() - 1, -1, -1):
 		var body: Dictionary = fallen[index]
 		var age: float = game.active_time - body.time
@@ -255,6 +290,9 @@ func draw_telegraph(enemy: Dictionary) -> void:
 
 func draw_torch(point: Vector2) -> void:
 	draw_rect(Rect2(point + Vector2(-3, -2), Vector2(6, 9)), Color("#754936"))
+	if game.audio.quality == "Performance":
+		draw_rect(Rect2(point - Vector2(3, 8), Vector2(6, 10)), FLAME)
+		return
 	var pulse := sin(game.active_time * 8.0 + point.x) * 2.0
 	draw_texture_rect(preload("res://assets/branding/torch-glow.png"), Rect2(point - Vector2(34, 38), Vector2.ONE * (68 + pulse)), false, Color("#ffc07488"))
 	draw_circle(point - Vector2(0, 3), 12.0 + pulse, Color("#e57d2e28"))
@@ -303,6 +341,7 @@ func draw_consumable_status(position: Vector2, actor: Dictionary, player_actor: 
 		title_at("+%d HP" % recovery.amount, center - Vector2(0, 26 + age * 12.0), Color(color, 1.0 - age * 0.82), 13)
 
 func orbit_particles(center: Vector2, time: float, radius: float, color: Color, count: int, opacity: float) -> void:
+	count = maxi(2, count / 3) if game.audio.quality == "Performance" else (maxi(3, count * 2 / 3) if game.audio.quality == "Balanced" else count)
 	for index in count:
 		var angle := index * TAU / count + time * 2.2
 		var position := center + Vector2(cos(angle) * radius, sin(angle) * radius * 0.65 - fmod(time * 31.0 + index * 7, 26))
@@ -327,22 +366,24 @@ func draw_channel() -> void:
 		orbit_particles(center, time, 21.0, FLAME, 8, 0.75)
 
 func actor_sprite(position: Vector2, id: String, facing: Vector2, pose: int, scale_value: float,
-		tint: Color = Color.WHITE) -> void:
+		tint: Color = Color.WHITE, canvas: CanvasItem = null) -> void:
+	if canvas == null:
+		canvas = self
 	var feet := position.round()
-	draw_set_transform(feet, 0.0, Vector2(scale_value, 0.38 * scale_value))
-	draw_circle(Vector2(0, 12), 11.0, Color(0.06, 0.06, 0.08, 0.44 * tint.a))
-	draw_set_transform(Vector2.ZERO)
+	canvas.draw_set_transform(feet, 0.0, Vector2(scale_value, 0.38 * scale_value))
+	canvas.draw_circle(Vector2(0, 12), 11.0, Color(0.06, 0.06, 0.08, 0.44 * tint.a))
+	canvas.draw_set_transform(Vector2.ZERO)
 	var direction := Art.face(facing)
 	var deformation: Vector3 = Art.POSE_DEFORM[pose]
 	var source := Art.region(id, direction, pose)
 	if deformation == Vector3.ZERO:
-		draw_texture_rect_region(Art.actor_atlas(id), Rect2((feet - Vector2(24, 37) * scale_value).round(),
+		canvas.draw_texture_rect_region(Art.actor_atlas(id), Rect2((feet - Vector2(24, 37) * scale_value).round(),
 			Vector2.ONE * Art.SIZE * scale_value), source, tint)
 		return
-	draw_set_transform_matrix(pose_transform(direction, pose, scale_value, feet))
-	draw_texture_rect_region(Art.actor_atlas(id), Rect2(Vector2(-24, -37), Vector2.ONE * Art.SIZE),
+	canvas.draw_set_transform_matrix(pose_transform(direction, pose, scale_value, feet))
+	canvas.draw_texture_rect_region(Art.actor_atlas(id), Rect2(Vector2(-24, -37), Vector2.ONE * Art.SIZE),
 		source, tint)
-	draw_set_transform(Vector2.ZERO)
+	canvas.draw_set_transform(Vector2.ZERO)
 
 func pose_transform(direction: int, pose: int, size: float, feet: Vector2 = Vector2.ZERO) -> Transform2D:
 	var deformation: Vector3 = Art.POSE_DEFORM[pose]
@@ -352,7 +393,9 @@ func pose_transform(direction: int, pose: int, size: float, feet: Vector2 = Vect
 		feet + Vector2(deformation.x * flip, (37.0 * squat + deformation.y - 37.0)) * size)
 
 func draw_wearables(position: Vector2, facing: Vector2, pose: int, equipped: Dictionary,
-		job: String, size: float) -> void:
+		job: String, size: float, canvas: CanvasItem = null) -> void:
+	if canvas == null:
+		canvas = self
 	if pose in [6, 23, 24]:
 		return
 	var strike := pose in [3, 13, 14, 15, 16]
@@ -389,10 +432,10 @@ func draw_wearables(position: Vector2, facing: Vector2, pose: int, equipped: Dic
 		if key == "Weapon" and strike:
 			angle = float({13: -62, 14: -18, 3: 26, 15: 68, 16: 82}.get(pose, 0)) * PI / 180.0
 		var origin := (pose_transform(direction, pose, size, position) * Vector2(anchors[key])).round()
-		draw_set_transform(origin, angle * flip + angle_offset, Vector2(flip, 1.0))
-		draw_texture_rect(Art.icon(icon), Rect2(extent * size * -0.5, extent * size), false,
+		canvas.draw_set_transform(origin, angle * flip + angle_offset, Vector2(flip, 1.0))
+		canvas.draw_texture_rect(Art.icon(icon), Rect2(extent * size * -0.5, extent * size), false,
 			Color(1, 1, 1, 0.72) if direction == 2 else Color.WHITE)
-		draw_set_transform(Vector2.ZERO)
+		canvas.draw_set_transform(Vector2.ZERO)
 
 func combat_pose(actor: Dictionary, idle: int = -1) -> int:
 	var time: float = game.active_time
