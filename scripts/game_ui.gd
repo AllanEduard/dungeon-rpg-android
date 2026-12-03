@@ -1892,8 +1892,94 @@ func start_confirmed_return() -> void:
 	close_panel()
 	game.combat.start_return()
 
+func guild_landing() -> void:
+	open_panel("Adventurers’ Guild", ceili(view_safe.size.x), ceili(view_safe.size.y))
+	modal_back = close_panel
+	scroll.hide()
+	footer.hide()
+	body.add_theme_constant_override("separation", 8)
+	var header := HBoxContainer.new()
+	stack.add_child(header)
+	stack.move_child(header, 0)
+	shell_title.reparent(header)
+	shell_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var close := button_on(header, "×", close_panel)
+	close.tooltip_text = "Close guild"
+	close.custom_minimum_size.x = UiSkin.TOUCH_HEIGHT
+
+	var npc := VBoxContainer.new()
+	npc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	npc.size_flags_stretch_ratio = 0.27
+	body.add_child(npc)
+	var details: Array = Art.NPC[4]
+	npc.add_child(UiSkin.label(details[0], 23, UiSkin.GOLD))
+	npc.add_child(UiSkin.label("Guild Master", 16, UiSkin.MUTED))
+	var intro := HBoxContainer.new()
+	intro.add_theme_constant_override("separation", 8)
+	npc.add_child(intro)
+	var sprite := TextureRect.new()
+	sprite.texture = Art.portrait(Art.NPC_KEYS[4])
+	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	sprite.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	sprite.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	sprite.custom_minimum_size.y = 156
+	sprite.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sprite.size_flags_stretch_ratio = 0.48
+	intro.add_child(sprite)
+	var dialogue := UiSkin.label("“" + details[2] + "”", 16)
+	dialogue.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	dialogue.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	dialogue.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dialogue.size_flags_stretch_ratio = 0.52
+	intro.add_child(dialogue)
+	body.add_child(VSeparator.new())
+
+	var deck := GridContainer.new()
+	deck.columns = 5
+	deck.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	deck.size_flags_stretch_ratio = 0.73
+	deck.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	deck.add_theme_constant_override("h_separation", 6)
+	deck.add_theme_constant_override("v_separation", 6)
+	body.add_child(deck)
+	guild_tile(deck, "Adventurers", "banner", contracts)
+	guild_tile(deck, "Quests", "book", enter_guild_tab.bind("Available"))
+	guild_tile(deck, "Manage Expedition", "guild_party", open_party.bind(service))
+	guild_tile(deck, "Achievements", "crown", enter_guild_tab.bind("Achievements"))
+	guild_tile(deck, "Sell Loot", "coin", enter_guild_tab.bind("Sell Loot"))
+	guild_tile(deck, "Change Class", "sword", guild_classes)
+	guild_tile(deck, "Reset Attributes", "sliders", reset_attributes)
+	var region := body
+	var resize_tiles := func():
+		var side := clampf(floorf((deck.size.x - 24.0) / 5.0), 60.0, maxf(60.0, (region.size.y - 6.0) / 2.0))
+		for entry in deck.get_children():
+			entry.custom_minimum_size.y = side
+	deck.resized.connect(resize_tiles)
+	region.resized.connect(resize_tiles)
+
+func guild_tile(deck: GridContainer, caption: String, icon_id: String, action: Callable) -> void:
+	var entry := button_on(deck, caption, action)
+	entry.custom_minimum_size = Vector2(0, 64)
+	entry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	entry.accessibility_name = caption
+	entry.autowrap_mode = TextServer.AUTOWRAP_WORD
+	entry.icon = Art.icon(icon_id)
+	entry.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	entry.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+	entry.add_theme_constant_override("icon_max_width", 36)
+	entry.add_theme_font_size_override("font_size", 16)
+
+func enter_guild_tab(tab: String) -> void:
+	quest_selected = ""
+	quest_detail_open = false
+	quest_tab = tab
+	quests()
+
 func service() -> void:
 	var job: int = game.building
+	if job == 4:
+		guild_landing()
+		return
 	var name_text: String = game.content.buildings[job]
 	open_panel(name_text, 696, 419)
 	npc_dialogue(job)
@@ -1916,12 +2002,6 @@ func service() -> void:
 			tile(deck, "Brew supplies", "flask", "View recipes", recipes)
 			tile(deck, "Floor recovery", "stamina", "Enabled" if game.slot.recover_on_stairs else "Disabled", toggle_recovery,
 				true, UiSkin.LINE, game.slot.recover_on_stairs)
-		4:
-			tile(deck, "Contracts", "banner", "%d contracted" % game.slot.contracts.size(), contracts)
-			tile(deck, "Change class", "sword", "", guild_classes, true, UiSkin.LINE, false, false, Economy.CHANGE_CLASS)
-			tile(deck, "Reset attributes", "sliders", "", reset_attributes, true, UiSkin.LINE, false, false, Economy.RESET_ATTRIBUTES)
-			tile(deck, "Quests", "book", "Bounties and feats", quests)
-			tile(deck, "Expedition management", "guild_party", "", open_party)
 		5:
 			tile(deck, "Enchant gear", "rune", "1 Ancient Bone", open_gear_browser.bind("Enchant"), true, UiSkin.LINE, false, false, Economy.ENCHANT)
 	option("Leave service", close_panel)
@@ -3343,6 +3423,7 @@ func quests() -> void:
 	if ids.is_empty():
 		info("No active quests. Accept one from Available." if viewing_active else
 			"No offers in this rotation. Check your active quests or return later.")
+		option("Back", leave_quests)
 		return
 	var split := panel.size.x >= 650.0
 	if not ids.has(quest_selected):
