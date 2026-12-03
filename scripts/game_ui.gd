@@ -6,10 +6,8 @@ const Items = preload("res://scripts/consumables.gd")
 const Economy = preload("res://scripts/economy.gd")
 
 const Rules = preload("res://scripts/rules.gd")
-const HomeStorage = preload("res://scripts/home_storage.gd")
 const MarketRules = preload("res://scripts/market.gd")
 const Achievements = preload("res://scripts/achievements.gd")
-const GuildRules = preload("res://scripts/guild.gd")
 const UiSkin = preload("res://scripts/ui_skin.gd")
 const ChoiceGrid = preload("res://scripts/ui_choice_grid.gd")
 const CombatButton = preload("res://scripts/hud_combat_button.gd")
@@ -87,9 +85,42 @@ class QuickSlot extends Button:
 		add_theme_stylebox_override("disabled", highlight if value else muted)
 
 var game
+var storage_screen := preload("res://scripts/home_storage_ui.gd").new(self)
+var merchant_screen := preload("res://scripts/merchant_ui.gd").new(self)
+var guild_journal := preload("res://scripts/guild_journal_ui.gd").new(self)
+
+var sale_selection: Dictionary:
+	get:
+		return merchant_screen.sale_selection
+
+var merchant_selected: String:
+	get:
+		return merchant_screen.merchant_selected
+
+var merchant_amount: int:
+	get:
+		return merchant_screen.merchant_amount
+
+var merchant_epoch: int:
+	get:
+		return merchant_screen.merchant_epoch
+
+var purchase_button: Button:
+	get:
+		return merchant_screen.purchase_button
+
+var quantity_max: Button:
+	get:
+		return merchant_screen.quantity_max
+
+var quest_tab: String:
+	get:
+		return guild_journal.quest_tab
+	set(value):
+		guild_journal.quest_tab = value
+
 var start_screen: Control
 var confirmation: ColorRect
-var quest_tab := "Available"
 var root: Control
 var panel: PanelContainer
 var backdrop: ColorRect
@@ -100,7 +131,6 @@ var footer: HBoxContainer
 var feedback: Label
 var heading_text := ""
 var bag_tab := "Equipment"
-var storage_withdraw := false
 var bag_filter := ""
 var bag_order := "Name"
 var selection := ""
@@ -143,26 +173,10 @@ var profile_target: Button
 var hotbar := GridContainer.new()
 var quick_buttons: Array[QuickSlot] = []
 var quick_icons := {}
-var sale_selection := {}
-var sale_item := ""
-var sale_quantity := 1
-var sale_bulk := false
-var sell_return: Callable
 var notice_coins: HBoxContainer
 var total_currency: HBoxContainer
 var expedition_return: Callable
 var recruit_catalog := Art.COMPANIONS.merged(Expeditions.REINFORCEMENTS)
-var merchant_mode := ""
-var merchant_selected := ""
-var merchant_amount := 1
-var merchant_timer: Label
-var merchant_epoch := -1
-var quantity_label: Label
-var purchase_button: Button
-var merchant_controls: VBoxContainer
-var quantity_minus: Button
-var quantity_plus: Button
-var quantity_max: Button
 var hud_taps := {}
 var modal_back := Callable()
 var profile_back := Callable()
@@ -191,8 +205,6 @@ var profile_tab := "Profile"
 var contract_filter := "All"
 var contract_scroll := 0
 var party_selected := ""
-var quest_selected := ""
-var quest_detail_open := false
 var achievement_toast: PanelContainer
 var toast_until := 0
 
@@ -221,20 +233,6 @@ const SKILL_INFO := {
 	"Frost Nova": ["combat:frost_nova", "Launch an ice projectile that damages enemies around its impact and slows them for 3 seconds. Cooldown 10 seconds."],
 	"Heal": ["combat:heal", "Restore health to a nearby wounded ally."],
 	"Holy Sanctuary": ["combat:holy_sanctuary", "Restore health to nearby wounded allies."]
-}
-const QUEST_TITLES := {"Kills": "Dungeon Hunt", "Materials": "Goblin Ear Delivery",
-	"Bosses": "Boss Bounty", "Corruption": "Corruption Hunt", "Clear": "Full Descent",
-	"Speed": "Timed Descent", "Contracts": "Party Contract"}
-const QUEST_ICONS := {"Kills": "guild_combat", "Materials": "ear", "Bosses": "crown",
-	"Corruption": "rune", "Clear": "guild_dungeon", "Speed": "hourglass", "Contracts": "guild_party"}
-const QUEST_CONDITIONS := {
-	"Kills": "Eligible dungeon enemies count after you accept the quest.",
-	"Materials": "Progress reflects Goblin Ears in your pack. Claiming uses five ears.",
-	"Bosses": "Boss defeats count after you accept the quest.",
-	"Corruption": "Only eligible defeats after corruption starts count.",
-	"Clear": "Clear all five floors in one raid.",
-	"Speed": "Clear all five floors. The timer counts active dungeon time.",
-	"Contracts": "Finish a full raid with at least one companion and every starting contract intact."
 }
 
 func _init(owner) -> void:
@@ -603,7 +601,7 @@ func refresh_combat(job: String) -> void:
 func refresh() -> void:
 	if not is_instance_valid(root):
 		return
-	merchant_countdown()
+	merchant_screen.merchant_countdown()
 	if is_instance_valid(achievement_toast) and Time.get_ticks_msec() >= toast_until:
 		clear_achievement_toast()
 	var flash: float = (game.teleport_until - Time.get_ticks_msec()) / 420.0
@@ -1467,7 +1465,7 @@ func items_grid() -> void:
 			return game.slot.items[a] > game.slot.items[b]
 		return String(a).naturalnocasecmp_to(b) < 0)
 	if ids.is_empty():
-		option("Back", leave_quests)
+		option("Back", guild_journal.leave_quests)
 		info("This category is empty.")
 		inspect_line(inspector("Inventory", "pack"), "Select a category to view your items.")
 		return
@@ -1493,7 +1491,7 @@ func items_grid() -> void:
 				inspect_line(side, problem)
 		button_on(detail_action_row, "Assign to hotbar", choose_hotbar_slot.bind(selected))
 	if game.world == "Interior" and game.building == MarketRules.item_merchant(selected) and game.pos.distance_to(game.NPC) < 65:
-		button_on(detail_action_row, "Sell loot", begin_sell.bind(inventory))
+		button_on(detail_action_row, "Sell loot", merchant_screen.begin_sell.bind(inventory))
 
 func choose_hotbar_slot(item: String) -> void:
 	open_panel("Assign " + item if not item.is_empty() else "Clear a hotbar slot", 640, 410)
@@ -1900,19 +1898,19 @@ func service() -> void:
 	var deck := grid()
 	match job:
 		0:
-			tile(deck, "Rest", "bed", "Restore the party", rest)
-			tile(deck, "Storage", "chest", "Items and rewards", switch_storage.bind(false))
+			tile(deck, "Rest", "bed", "Restore the party", storage_screen.rest)
+			tile(deck, "Storage", "chest", "Items and rewards", storage_screen.switch_storage.bind(false))
 		1:
-			tile(deck, "Buy supplies", "pack", "View stock", supplies)
-			tile(deck, "Sell loot", "coin", "Trophies and unused supplies", sell)
+			tile(deck, "Buy supplies", "pack", "View stock", merchant_screen.supplies)
+			tile(deck, "Sell loot", "coin", "Trophies and unused supplies", merchant_screen.sell)
 		2:
-			tile(deck, "Buy gear", "sword", "Rotating stock", gear_offers)
-			tile(deck, "Sell loot", "coin", "Upgrade materials", sell)
+			tile(deck, "Buy gear", "sword", "Rotating stock", merchant_screen.gear_offers)
+			tile(deck, "Sell loot", "coin", "Upgrade materials", merchant_screen.sell)
 			tile(deck, "Craft weapon", "hammer", "4 Slime Gel", craft, true, UiSkin.LINE, false, false, Economy.CRAFT_WEAPON)
 			tile(deck, "Upgrade", "fire", "View your gear", open_gear_browser.bind("Upgrade"))
 			tile(deck, "Dismantle", "ore", "Recover material", open_gear_browser.bind("Dismantle"))
 		3:
-			tile(deck, "Buy supplies", "elixir", "View stock", supplies)
+			tile(deck, "Buy supplies", "elixir", "View stock", merchant_screen.supplies)
 			tile(deck, "Brew supplies", "flask", "View recipes", recipes)
 			tile(deck, "Floor recovery", "stamina", "Enabled" if game.slot.recover_on_stairs else "Disabled", toggle_recovery,
 				true, UiSkin.LINE, game.slot.recover_on_stairs)
@@ -1920,7 +1918,7 @@ func service() -> void:
 			tile(deck, "Contracts", "banner", "%d contracted" % game.slot.contracts.size(), contracts)
 			tile(deck, "Change class", "sword", "", guild_classes, true, UiSkin.LINE, false, false, Economy.CHANGE_CLASS)
 			tile(deck, "Reset attributes", "sliders", "", reset_attributes, true, UiSkin.LINE, false, false, Economy.RESET_ATTRIBUTES)
-			tile(deck, "Quests", "book", "Bounties and feats", quests)
+			tile(deck, "Quests", "book", "Bounties and feats", guild_journal.quests)
 			tile(deck, "Expedition management", "guild_party", "", open_party)
 		5:
 			tile(deck, "Enchant gear", "rune", "1 Ancient Bone", open_gear_browser.bind("Enchant"), true, UiSkin.LINE, false, false, Economy.ENCHANT)
@@ -2005,639 +2003,7 @@ func gear_browser() -> void:
 			tile(deck, gear_short_name(piece), Art.gear_art(piece), rarity_name(piece), select_gear_piece.bind(piece.id),
 				true, UiSkin.RARITY[piece.rarity], piece.id == chosen.id)
 		describe_gear(chosen, gear_context)
-	option("Back", sell if gear_context == "Sell" else service)
-
-func rest() -> void:
-	var next: Dictionary = game.slot.duplicate(true)
-	Rules.rest(next)
-	if game.commit(next):
-		message_in_panel("The party is fully rested.")
-		game.notify_user("The party is fully rested.")
-
-func switch_storage(withdraw: bool) -> void:
-	if heading_text == "Home Storage" and is_instance_valid(scroll):
-		scroll.scroll_vertical = 0
-	storage_withdraw = withdraw
-	storage()
-
-var storage_sort := "Name"
-
-func change_storage_sort(value: String) -> void:
-	storage_sort = value
-	storage()
-
-func storage_value(piece: Dictionary) -> int:
-	match storage_sort:
-		"Rarity": return piece.rarity
-		"Tier": return piece.tier
-		"Upgrade": return piece.upgrade
-		"Attack": return MarketRules.attack_bonus(piece)
-		"Defense": return MarketRules.defense_bonus(piece)
-	return piece.get("modifiers", {}).get(storage_sort, 0)
-
-func inspect_storage_piece(piece: Dictionary, withdraw: bool) -> void:
-	var previous_offset := scroll.scroll_vertical
-	open_panel(gear_display_name(piece), 620, 475)
-	gear_details(rows, piece, "Storage")
-	var full: bool = withdraw and game.slot.gear.size() >= MarketRules.GEAR_CAPACITY
-	if full:
-		info("Pack equipment is full.")
-	var back_to_storage := func():
-		storage()
-		restore_scroll(scroll, previous_offset)
-	option("Back", back_to_storage)
-	button_on(footer, "Withdraw" if withdraw else "Deposit", func():
-		move_storage_gear(piece.id, withdraw)
-		restore_scroll(scroll, previous_offset), not full, true)
-
-func storage() -> void:
-	open_panel("Home Storage", 846, 506)
-	var tabs := top_row()
-	button_on(tabs, "Deposit", switch_storage.bind(false), true, not storage_withdraw)
-	button_on(tabs, "Withdraw", switch_storage.bind(true), true, storage_withdraw)
-	var capacity_label := UiSkin.label("Pack equipment  %d / %d" % [game.slot.gear.size(), MarketRules.GEAR_CAPACITY], 15, UiSkin.GOLD)
-	capacity_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	capacity_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	capacity_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	tabs.add_child(capacity_label)
-	var source: Dictionary = game.slot.storage if storage_withdraw else game.slot.items
-	var items: Array = source.keys().filter(func(item):
-		return source[item] > 0 and (storage_withdraw or HomeStorage.stack_limit(game.slot, item, false) > 0))
-	items.sort()
-	var equipment: Array = game.slot.get("stored_gear", []) if storage_withdraw else HomeStorage.movable_gear(game.slot)
-	if items.is_empty() and equipment.is_empty():
-		info("Your storage is empty." if storage_withdraw else "Your pack has no items available to deposit.")
-	if not items.is_empty():
-		rows.add_child(UiSkin.title("Supplies & materials", 17))
-		var deck := storage_grid()
-		for item in items:
-			var available := HomeStorage.stack_limit(game.slot, item, storage_withdraw) > 0
-			tile(deck, item, Art.item_icon(item), "×%d" % source[item], storage_quantity.bind(item, storage_withdraw), available)
-	if not equipment.is_empty():
-		dropdown(tabs, ["Name", "Rarity", "Tier", "Upgrade", "Attack", "Defense"] + Rules.ATTRIBUTES, storage_sort, change_storage_sort, 134)
-		for category in MarketRules.GEAR_SLOTS:
-			var pieces := equipment.filter(func(piece): return piece.slot == category)
-			if pieces.is_empty():
-				continue
-			rows.add_child(UiSkin.title(category, 17))
-			pieces.sort_custom(func(a, b):
-				if a.get("favorite", false) != b.get("favorite", false):
-					return a.get("favorite", false)
-				if storage_sort == "Name" and gear_display_name(a) != gear_display_name(b):
-					return gear_display_name(a) < gear_display_name(b)
-				if storage_value(a) != storage_value(b):
-					return storage_value(a) > storage_value(b)
-				return str(a.id) < str(b.id))
-			var deck := storage_grid()
-			for piece in pieces:
-				var stats := "ATK %d · DEF %d" % [MarketRules.attack_bonus(piece), MarketRules.defense_bonus(piece)]
-				deck.choice(gear_display_name(piece), Art.icon(Art.gear_art(piece)), "%s T%d" % [rarity_name(piece), piece.tier],
-					click_for.bind(panel, inspect_storage_piece.bind(piece, storage_withdraw)), true, UiSkin.RARITY[piece.rarity], false, false, [stats])
-	if storage_withdraw and not game.slot.overflow.is_empty():
-		rows.add_child(UiSkin.title("Protected rewards", 17))
-		var deck := storage_grid()
-		for piece in game.slot.overflow:
-			tile(deck, gear_short_name(piece), Art.gear_art(piece), "Collect",
-				gear_operation.bind(piece.id, "Collect"), true, UiSkin.RARITY[piece.rarity])
-	option("Back", service)
-	if not storage_withdraw:
-		var can_deposit := not HomeStorage.full_stacks(game.slot).is_empty() or not equipment.is_empty()
-		button_on(footer, "Deposit All", confirm_deposit_all, can_deposit, true)
-
-func storage_grid() -> GridContainer:
-	var deck := grid()
-	deck.cell_size = Vector2(139, 130)
-	deck.stretch_cards = true
-	return deck
-
-func confirm_deposit_all() -> void:
-	var stacks := HomeStorage.full_stacks(game.slot).size()
-	var pieces := HomeStorage.movable_gear(game.slot).size()
-	if stacks + pieces > 0:
-		show_confirmation("Deposit all items?", "Move %d item stacks and %d equipment pieces to home storage. Equipped and protected items stay in your pack." %
-			[stacks, pieces], "Deposit All", deposit_all, "", "chest")
-
-func deposit_all() -> void:
-	if game.world != "Interior" or game.building != 0:
-		return
-	var next: Dictionary = game.slot.duplicate(true)
-	var moved := HomeStorage.deposit_all(next)
-	if moved != Vector2i.ZERO:
-		save_storage(next, "Deposited %d stacks and %d equipment pieces." % [moved.x, moved.y])
-
-func storage_quantity(item: String, withdraw: bool) -> void:
-	var maximum := HomeStorage.stack_limit(game.slot, item, withdraw)
-	if maximum <= 0:
-		return
-	var display := "Withdraw" if withdraw else "Deposit"
-	var dialog := open_dialog(display + " items")
-	if dialog == null:
-		return
-	dialog_copy(dialog, Art.item_icon(item), "%s\nMaximum available  ×%d" % [item, maximum], "")
-	var controls := HBoxContainer.new()
-	controls.add_theme_constant_override("separation", 8)
-	dialog.add_child(controls)
-	var field := LineEdit.new()
-	field.text = "1"
-	field.max_length = 19
-	field.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_NUMBER
-	field.alignment = HORIZONTAL_ALIGNMENT_CENTER
-	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	field.accessibility_name = "Quantity"
-	field.custom_minimum_size.y = UiSkin.TOUCH_HEIGHT
-	var minus := button_on(controls, "−", func():
-		set_storage_quantity(field, maxi(1, storage_amount(field) - 1)))
-	minus.accessibility_name = "Decrease quantity"
-	controls.add_child(field)
-	var plus := button_on(controls, "+", func():
-		var quantity := clampi(storage_amount(field), 0, maximum - 1)
-		set_storage_quantity(field, quantity + 1))
-	plus.accessibility_name = "Increase quantity"
-	button_on(controls, "Max", set_storage_quantity.bind(field, maximum))
-	var actions := dialog_actions(dialog)
-	button_on(actions, "Cancel", dismiss_confirmation)
-	var owner := confirmation
-	var apply := func():
-		var quantity := storage_amount(field)
-		if confirmation == owner and quantity > 0 and quantity <= maximum and dismiss_confirmation():
-			move_storage_stack(item, quantity, withdraw)
-	var submit := button_on(actions, display, apply, true, true)
-	var update := func(_value: String):
-		var quantity := storage_amount(field)
-		minus.disabled = quantity <= 1
-		plus.disabled = quantity >= maximum
-		submit.disabled = quantity <= 0 or quantity > maximum
-	update.call(field.text)
-	field.text_changed.connect(update)
-	field.text_submitted.connect(func(_value: String): apply.call())
-
-func storage_amount(field: LineEdit) -> int:
-	var value := field.text
-	if not value.is_valid_int() or value.begins_with("-") or (value.length() == 19 and value > str(HomeStorage.MAX_STACK)):
-		return 0
-	return value.to_int()
-
-func set_storage_quantity(field: LineEdit, amount: int) -> void:
-	field.text = str(amount)
-	field.text_changed.emit(field.text)
-
-func move_storage_stack(item: String, count: int, withdraw: bool) -> void:
-	if game.world != "Interior" or game.building != 0:
-		return
-	var next: Dictionary = game.slot.duplicate(true)
-	if HomeStorage.move_stack(next, item, count, withdraw):
-		save_storage(next, "%s ×%d %s." % ["Withdrew" if withdraw else "Deposited", count, item])
-
-func move_storage_gear(id: String, withdraw: bool) -> void:
-	if game.world != "Interior" or game.building != 0:
-		return
-	var next: Dictionary = game.slot.duplicate(true)
-	if HomeStorage.move_gear(next, id, withdraw):
-		save_storage(next, "Equipment withdrawn." if withdraw else "Equipment deposited.")
-	elif withdraw and next.gear.size() >= MarketRules.GEAR_CAPACITY:
-		message_in_panel("Pack equipment is full.")
-
-func save_storage(next: Dictionary, result: String) -> void:
-	if game.commit(next):
-		storage()
-		message_in_panel(result)
-	else:
-		message_in_panel(game.message)
-
-func supplies() -> void:
-	open_merchant("Supplies")
-
-func gear_offers() -> void:
-	open_merchant("Equipment")
-
-func open_merchant(mode: String) -> void:
-	if merchant_mode != mode or not is_instance_valid(merchant_timer):
-		merchant_selected = ""
-		merchant_amount = 1
-	merchant_mode = mode
-	render_merchant()
-
-func render_merchant() -> void:
-	var merchant_name: String = Art.NPC[game.building][0]
-	open_panel(merchant_name + "  ·  " + merchant_mode, roundi(view_safe.size.x) - 44, 502)
-	var heading := HBoxContainer.new()
-	var title_node := stack.get_child(0) as Label
-	stack.add_child(heading)
-	title_node.reparent(heading)
-	title_node.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	stack.move_child(heading, 0)
-	var close := button_on(heading, "Close", service)
-	close.custom_minimum_size = Vector2(76, 48)
-	modal_back = service
-	var header := top_row()
-	header.add_theme_constant_override("separation", 12)
-	if game.building in MarketRules.SELL_MERCHANTS:
-		button_on(header, "Buy", render_merchant, true, true)
-		button_on(header, "Sell", begin_sell.bind(render_merchant))
-	feedback.reparent(header)
-	feedback.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	feedback.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	header.add_child(currency_row(game.slot.bronze, 16, 22))
-	footer.hide()
-	merchant_timer = UiSkin.label("", 14, UiSkin.MUTED)
-	merchant_timer.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	header.add_child(merchant_timer)
-	var snapshot: Dictionary = game.slot.duplicate(true)
-	var stock := MarketRules.stock(snapshot, game.content, game.time())
-	merchant_epoch = stock.window
-	merchant_countdown()
-	var deck := grid()
-	deck.cell_size = Vector2(142, 158)
-	deck.stretch_cards = true
-	if merchant_mode == "Supplies":
-		supply_cards(deck, stock)
-	else:
-		gear_cards(deck, stock)
-
-func merchant_countdown() -> void:
-	if not is_instance_valid(merchant_timer) or not merchant_timer.is_visible_in_tree():
-		return
-	var remaining: int = Rules.WINDOW - game.time() % Rules.WINDOW
-	@warning_ignore("integer_division")
-	merchant_timer.text = "Restock in %02d:%02d" % [remaining / 60, remaining % 60]
-	var epoch := MarketRules.window(game.time())
-	if merchant_epoch != -1 and merchant_epoch != epoch:
-		merchant_epoch = epoch
-		refresh_merchant_window.call_deferred(panel)
-
-func refresh_merchant_window(origin: PanelContainer) -> void:
-	if panel == origin and is_instance_valid(merchant_timer) and merchant_timer.is_visible_in_tree():
-		render_merchant()
-		message_in_panel("Stock refreshed.")
-
-func select_offer(id: String) -> void:
-	merchant_selected = id
-	merchant_amount = 1
-	render_merchant()
-
-func merchant_card(deck: GridContainer, title_value: String, key: String, icon: String, rarity: int, lines: Array) -> void:
-	deck.choice(title_value, Art.icon(icon), "", click_for.bind(panel, select_offer.bind(key)), true,
-		UiSkin.RARITY[rarity], key == merchant_selected, false, lines)
-
-func supply_cards(deck: GridContainer, stock: Dictionary) -> void:
-	var allowed: Array = game.content.items.keys() if game.building == 3 else [
-		"Small Healing Potion", "Medium Healing Potion", Items.STAMINA, Items.ANTIDOTE, Items.RETURN]
-	var items := allowed
-	if items.is_empty():
-		info("This merchant has no items in stock.")
-		return
-	if merchant_selected not in items:
-		merchant_selected = items.front()
-	for id in items:
-		var item: Dictionary = Items.DEFINITIONS[id]
-		merchant_card(deck, id, id, item.icon, item.rarity, [
-			game.content.rarities[item.rarity], int(item.price), "%d in stock" % MarketRules.supply_stock(stock, id)])
-	var id := merchant_selected
-	var item: Dictionary = Items.DEFINITIONS[id]
-	var pane := inspector(id, item.icon, false, 0.40, 58, true, UiSkin.RARITY[item.rarity])
-	merchant_controls = detail_action_row
-	inspect_line(pane, game.content.rarities[item.rarity], UiSkin.RARITY[item.rarity])
-	inspect_line(pane, item_description(id), UiSkin.TEXT)
-	inspect_line(pane, "Owned %d  ·  Stock %d" % [game.slot.items.get(id, 0), MarketRules.supply_stock(stock, id)])
-	coin_line(pane, "Each", item.price)
-	var maximum := MarketRules.max_supply(game.slot, stock, game.content, id)
-	var controls := HBoxContainer.new()
-	controls.add_theme_constant_override("separation", 7)
-	merchant_controls.add_child(controls)
-	quantity_minus = button_on(controls, "−", adjust_quantity.bind(-1, maximum, int(item.price)))
-	quantity_minus.custom_minimum_size = Vector2(48, 48)
-	quantity_label = UiSkin.label("", 18)
-	quantity_label.custom_minimum_size.x = 34
-	quantity_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	quantity_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	controls.add_child(quantity_label)
-	quantity_plus = button_on(controls, "+", adjust_quantity.bind(1, maximum, int(item.price)))
-	quantity_plus.custom_minimum_size = Vector2(48, 48)
-	quantity_max = button_on(controls, "Max", adjust_quantity.bind(maximum, maximum, int(item.price)))
-	quantity_max.custom_minimum_size = Vector2(58, 48)
-	var totals := HBoxContainer.new()
-	merchant_controls.add_child(totals)
-	totals.add_child(UiSkin.label("Total", 16, UiSkin.GOLD))
-	total_currency = currency_row(0)
-	totals.add_child(total_currency)
-	purchase_button = button_on(merchant_controls, "Buy", confirm_supply_purchase.bind(id, stock.window, panel), true, true)
-	sync_purchase(maximum, item.price)
-	if maximum == 0:
-		purchase_button.text = "Sold out" if MarketRules.supply_stock(stock, id) == 0 else "Insufficient funds"
-
-func adjust_quantity(delta: int, maximum: int, unit: int) -> void:
-	merchant_amount = clampi(merchant_amount + delta, mini(1, maximum), maximum)
-	sync_purchase(maximum, unit)
-
-func sync_purchase(maximum: int, unit: int) -> void:
-	merchant_amount = clampi(merchant_amount, mini(1, maximum), maximum)
-	quantity_label.text = str(merchant_amount)
-	fill_currency(total_currency, unit * merchant_amount, 15, 19)
-	quantity_minus.disabled = merchant_amount <= 1
-	quantity_plus.disabled = merchant_amount >= maximum
-	quantity_max.disabled = merchant_amount >= maximum
-	purchase_button.disabled = maximum <= 0
-	purchase_button.text = "Buy ×%d" % merchant_amount if maximum > 0 else "Unavailable"
-
-func confirm_supply_purchase(id: String, epoch: int, origin: PanelContainer) -> void:
-	if panel != origin or game.world != "Interior" or game.building not in [1, 3]:
-		return
-	var next: Dictionary = game.slot.duplicate(true)
-	var stock := MarketRules.stock(next, game.content, game.time())
-	var quantity := merchant_amount
-	if stock.window != epoch:
-		render_merchant()
-		message_in_panel("Stock refreshed. Check the new quantities.")
-	elif not MarketRules.buy_supply(next, game.content, id, quantity):
-		message_in_panel("Check funds and remaining stock.")
-	elif game.commit(next):
-		merchant_amount = 1
-		render_merchant()
-		message_in_panel("Purchased %d × %s" % [quantity, id])
-	else:
-		message_in_panel(game.message)
-
-func gear_cards(deck: GridContainer, stock: Dictionary) -> void:
-	var offers: Array = stock.offers
-	if offers.is_empty():
-		info("This merchant has no items in stock.")
-		return
-	if not offers.any(func(offer): return offer.gear.id == merchant_selected):
-		merchant_selected = offers.front().gear.id
-	for offer in offers:
-		var gear: Dictionary = offer.gear
-		merchant_card(deck, gear_display_name(gear), gear.id, Art.gear_art(gear), gear.rarity, [
-			"%s · T%d" % [rarity_name(gear), gear.tier],
-			MarketRules.gear_price(gear), "0 in stock" if offer.bought else "1 in stock"])
-		if gear.id == merchant_selected:
-			var pane := inspector(gear_display_name(gear), Art.gear_art(gear), false, 0.40, 58, true, UiSkin.RARITY[gear.rarity])
-			merchant_controls = detail_action_row
-			gear_details(pane, gear, "Offer")
-			var price := MarketRules.gear_price(gear)
-			coin_line(merchant_controls, "Price", price)
-			var problem := ""
-			if offer.bought:
-				problem = "Sold out"
-			elif game.slot.bronze < price:
-				problem = "Insufficient funds"
-			elif game.slot.gear.size() >= MarketRules.GEAR_CAPACITY:
-				problem = "Gear pack is full"
-			button_on(merchant_controls, "Buy gear" if problem.is_empty() else problem,
-				buy_gear.bind(stock.offers.find(offer), gear.id, panel), problem.is_empty(), true)
-
-func buy_gear(index: int, expected: String, origin: PanelContainer) -> void:
-	if panel != origin or game.world != "Interior" or game.building != 2:
-		return
-	var next: Dictionary = game.slot.duplicate(true)
-	var stock := MarketRules.stock(next, game.content, game.time())
-	if index < 0 or index >= stock.offers.size() or stock.offers[index].gear.id != expected:
-		render_merchant()
-		message_in_panel("Stock refreshed. Select an offer from the new list.")
-	elif not MarketRules.buy_gear(next, index):
-		message_in_panel("Check funds, room in your pack, and remaining stock.")
-	elif game.commit(next):
-		render_merchant()
-		message_in_panel("Gear purchased.")
-	else:
-		message_in_panel(game.message)
-
-func sell() -> void:
-	begin_sell(service)
-
-func begin_sell(origin: Callable) -> void:
-	if game.world != "Interior" or game.building not in MarketRules.SELL_MERCHANTS:
-		return
-	sell_return = origin
-	sale_selection.clear()
-	sale_item = ""
-	sale_bulk = false
-	sale_quantity = 1
-	sell_panel()
-
-func sale_name(line: Dictionary) -> String:
-	return gear_display_name(line.gear) if line.has("gear") else line.item
-
-func sale_icon(line: Dictionary) -> String:
-	return Art.gear_art(line.gear) if line.has("gear") else Art.item_icon(line.item)
-
-func sell_panel() -> void:
-	var merchant: int = game.building
-	var catalog := MarketRules.sellable(game.slot, merchant)
-	open_panel("Adventurers’ Guild" if merchant == 4 else Art.NPC[merchant][0] + " · Sell Loot", 920, 506)
-	if merchant == 4:
-		guild_tabs()
-	if merchant != 4:
-		var header := top_row()
-		header.add_child(UiSkin.title("Sellable items", 17))
-		var spacer := Control.new()
-		spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		header.add_child(spacer)
-		header.add_child(currency_row(game.slot.bronze, 15, 19))
-	option("Back", sell_return)
-	button_on(footer, "Buyback", buyback_panel)
-	if catalog.is_empty():
-		info("No eligible loot. Bring unused equipment here after an expedition." if merchant == 4 else
-			("No eligible materials. This merchant buys upgrade materials." if merchant == 2 else "No eligible loot. This merchant buys trophies and unused supplies."))
-		return
-	if sale_item not in catalog:
-		sale_item = catalog.keys().front()
-		sale_quantity = 1
-	button_on(footer, "Bulk select", bulk_choices, true, sale_bulk)
-	if sale_bulk:
-		var tools := top_row()
-		button_on(tools, "Quick selection", bulk_choices)
-		button_on(tools, "Clear selection", clear_sale_selection, not sale_selection.is_empty())
-		var quote := MarketRules.sale_quote(game.slot, merchant, sale_selection)
-		if not quote.is_empty():
-			coin_line(tools, "%d selected · Total" % quote.count, quote.total)
-	var deck := grid()
-	deck.cell_size = Vector2(143, 151)
-	deck.stretch_cards = true
-	deck.column_limit = 4
-	for key in catalog:
-		var line: Dictionary = catalog[key]
-		var chosen: bool = key == sale_item
-		var summary := "×%d available" % line.quantity
-		if sale_bulk and sale_selection.has(key):
-			summary = "×%d selected" % sale_selection[key]
-		deck.choice(sale_name(line), Art.icon(sale_icon(line)), "", click_for.bind(panel, pick_sale.bind(key)),
-			true, UiSkin.RARITY[line.rarity], chosen, false, [game.content.rarities[line.rarity], summary, int(line.unit)])
-	var line: Dictionary = catalog[sale_item]
-	var sheet := inspector(sale_name(line), sale_icon(line), false, 0.39, 55, true, UiSkin.RARITY[line.rarity])
-	if line.has("gear"):
-		gear_details(sheet, line.gear, "Merchant")
-	else:
-		inspect_line(sheet, item_description(line.item))
-	coin_line(sheet, "Sell value each", line.unit)
-	var controls := detail_action_row
-	var quantity := HBoxContainer.new()
-	controls.add_child(quantity)
-	button_on(quantity, "−", adjust_sale.bind(-1), sale_quantity > 1)
-	quantity.add_child(UiSkin.title("×%d" % sale_quantity, 17))
-	button_on(quantity, "+", adjust_sale.bind(1), sale_quantity < line.quantity)
-	button_on(quantity, "Max", adjust_sale.bind(line.quantity - sale_quantity), sale_quantity < line.quantity)
-	if sale_bulk:
-		button_on(controls, "Set selected quantity", set_sale_quantity)
-		button_on(footer, "Review sale", review_sale.bind(sale_selection.duplicate()), not sale_selection.is_empty(), true)
-	else:
-		coin_line(controls, "Total", line.unit * sale_quantity)
-		button_on(footer, "Review sale", review_sale.bind({sale_item: sale_quantity}), true, true)
-
-func bulk_choices() -> void:
-	var dialog := open_dialog("Bulk select")
-	if dialog == null:
-		return
-	var choices := ["Lower-tier common gear", "Duplicate equipment"] if game.building == 4 else ["Monster drops"]
-	for choice in choices:
-		button_on(dialog, choice, func():
-			dismiss_confirmation()
-			select_sale_group(choice))
-	button_on(dialog, "Clear selection", func():
-		dismiss_confirmation()
-		clear_sale_selection())
-	button_on(dialog_actions(dialog), "Cancel", dismiss_confirmation)
-
-func select_sale_group(choice: String) -> void:
-	sale_bulk = true
-	sale_selection.clear()
-	var catalog := MarketRules.sellable(game.slot, game.building)
-	var seen := {}
-	for key in catalog:
-		var row: Dictionary = catalog[key]
-		if row.has("item"):
-			if choice == "Monster drops" and Economy.MATERIAL_RESALE.has(row.item):
-				sale_selection[key] = row.quantity
-			continue
-		var gear: Dictionary = row.gear
-		if choice == "Duplicate equipment":
-			var signature := JSON.stringify([gear["class"], gear.slot, gear.tier, gear.rarity, gear.upgrade, gear.enchant, gear.bonus, gear.get("modifiers", {})])
-			if seen.has(signature):
-				sale_selection[key] = 1
-			seen[signature] = true
-		elif gear.rarity == 0 and game.slot.gear.any(func(other):
-				return other["class"] == gear["class"] and other.slot == gear.slot and other.tier > gear.tier):
-			sale_selection[key] = 1
-	sale_quantity = sale_selection.get(sale_item, 1)
-	sell_panel()
-
-func set_sale_bulk(enabled: bool) -> void:
-	sale_bulk = enabled
-	sale_selection.clear()
-	sell_panel()
-
-func pick_sale(id: String) -> void:
-	var catalog := MarketRules.sellable(game.slot, game.building)
-	if not catalog.has(id):
-		return
-	sale_item = id
-	if sale_bulk:
-		if sale_selection.has(id):
-			sale_selection.erase(id)
-		else:
-			sale_selection[id] = catalog[id].quantity
-	sale_quantity = sale_selection.get(id, 1)
-	sell_panel()
-
-func adjust_sale(delta: int) -> void:
-	var catalog := MarketRules.sellable(game.slot, game.building)
-	if not catalog.has(sale_item):
-		return
-	sale_quantity = clampi(sale_quantity + delta, 1, catalog[sale_item].quantity)
-	sell_panel()
-
-func set_sale_quantity() -> void:
-	sale_selection[sale_item] = sale_quantity
-	sell_panel()
-
-func select_all_sale() -> void:
-	sale_selection.clear()
-	var catalog := MarketRules.sellable(game.slot, game.building)
-	for key in catalog:
-		sale_selection[key] = catalog[key].quantity
-	sale_quantity = sale_selection.get(sale_item, 1)
-	sell_panel()
-
-func clear_sale_selection() -> void:
-	sale_selection.clear()
-	sale_quantity = 1
-	sell_panel()
-
-func review_sale(selection: Dictionary) -> void:
-	var merchant: int = game.building
-	var quote := MarketRules.sale_quote(game.slot, merchant, selection)
-	if quote.is_empty():
-		message_in_panel("Check the selected items and quantities.")
-		return
-	open_panel("Confirm loot sale", 710, 466)
-	coin_line(top_row(), "%d items · Total proceeds" % quote.count, quote.total)
-	for key in selection:
-		var line: Dictionary = quote.catalog[key]
-		var row := inset_column(rows)
-		illustrated_line(row, sale_icon(line), sale_name(line), "Quantity %d · %s" % [
-			selection[key], game.content.rarities[line.rarity]], 30)
-		coin_line(row, "Proceeds", line.unit * selection[key])
-	option("Back", sell_panel)
-	var revision: int = game.slot.revision
-	var action := execute_sale.bind(merchant, selection, quote.total, revision, quote.rare)
-	if quote.rare:
-		button_on(footer, "Review rare items", func():
-			show_confirmation("Sell high-rarity loot?", "This sale includes Epic, Legendary or Mythic items.",
-				"Confirm sale", action, "", "crown", quote.total), true, true)
-	else:
-		button_on(footer, "Confirm sale", action, true, true)
-
-func execute_sale(merchant: int, selection: Dictionary, amount: int, revision: int, approve_rare: bool) -> void:
-	if game.world != "Interior" or game.building != merchant or game.slot.revision != revision:
-		return
-	var next: Dictionary = game.slot.duplicate(true)
-	var quote := MarketRules.sale_quote(next, merchant, selection)
-	if quote.get("total", -1) != amount or not MarketRules.sell(next, merchant, selection, MarketRules.window(game.time()), approve_rare):
-		message_in_panel("Sale could not be completed.")
-		return
-	if game.commit(next):
-		sale_selection.clear()
-		sale_quantity = 1
-		sell_panel()
-		panel_money("Sold for", amount)
-	else:
-		message_in_panel(game.message)
-
-func buyback_panel() -> void:
-	var merchant: int = game.building
-	var epoch := MarketRules.window(game.time())
-	open_panel("Buyback", 760, 470)
-	coin_line(top_row(), "Wallet", game.slot.bronze)
-	var left: int = Rules.WINDOW - game.time() % Rules.WINDOW
-	info("Buy back at the original sale value. Restock in %02d:%02d." % [floori(left / 60.0), left % 60])
-	var found := false
-	var saved: Dictionary = game.slot.get("buyback", {})
-	if saved.get("epoch", -1) == epoch:
-		var newest: Array = saved.entries.keys()
-		newest.reverse()
-		for id in newest:
-			var entry: Dictionary = saved.entries[id]
-			if entry.merchant != merchant:
-				continue
-			found = true
-			var sheet := inset_column(rows)
-			illustrated_line(sheet, sale_icon(entry), sale_name(entry), "Quantity %d" % entry.quantity, 28)
-			if entry.has("gear"):
-				gear_details(sheet, entry.gear, "Buyback")
-			coin_line(sheet, "Original sale price", entry.price)
-			button_on(sheet, "Buy back", confirm_buyback.bind(merchant, id, entry, epoch), game.slot.bronze >= entry.price)
-	if not found:
-		info("No items available to buy back.")
-	option("Back", sell_panel)
-
-func confirm_buyback(merchant: int, id: String, entry: Dictionary, epoch: int) -> void:
-	show_confirmation("Buy this item back?", "%s ×%d" % [sale_name(entry), entry.quantity], "Buy back", func():
-		var next: Dictionary = game.slot.duplicate(true)
-		if game.world == "Interior" and game.building == merchant and epoch == MarketRules.window(game.time()) and MarketRules.buyback(next, merchant, id, epoch) and game.commit(next):
-			buyback_panel()
-			message_in_panel("Item restored.")
-		else:
-			message_in_panel("Check available funds, inventory space, and restock time."),
-		"", sale_icon(entry), entry.price)
+	option("Back", merchant_screen.sell if gear_context == "Sell" else service)
 
 func panel_money(caption: String, amount: int) -> void:
 	coin_line(top_row(), caption, amount)
@@ -2694,7 +2060,7 @@ func gear_operation(id: String, operation: String, in_profile: bool = false) -> 
 				else:
 					inventory()
 			"Collect":
-				storage()
+				storage_screen.storage()
 			_:
 				gear_browser()
 		return
@@ -3312,73 +2678,6 @@ func refund(next: Dictionary) -> void:
 	for entry in next.contracts:
 		entry.hp *= ratio
 
-func guild_tabs() -> void:
-	var tabs := top_row()
-	for tab in ["Available", "Active", "Achievements", "Sell Loot"]:
-		var button := button_on(tabs, tab, open_quest_tab.bind(tab), true, tab == quest_tab)
-		button.icon = Art.icon({"Available": "sword", "Active": "book", "Achievements": "crown", "Sell Loot": "coin"}[tab])
-		button.add_theme_constant_override("icon_max_width", 19)
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tabs.add_child(spacer)
-	tabs.add_child(currency_row(game.slot.bronze, 14, 17))
-
-func quests() -> void:
-	if quest_tab == "Sell Loot":
-		begin_sell(leave_quests)
-		return
-	open_panel("Adventurers’ Guild", 920, 506)
-	guild_tabs()
-	if quest_tab == "Achievements":
-		option("Back", leave_quests)
-		achievement_gallery()
-		return
-	var active: Array = game.slot.get("quests", []).filter(func(quest): return not quest.claimed)
-	var viewing_active := quest_tab == "Active"
-	var ids: Array = active.map(func(quest): return quest.id) if viewing_active else GuildRules.offers(game.slot, game.time())
-	var summary := UiSkin.label("Active quests: %d / %d  •  %d open" % [
-		active.size(), GuildRules.ACTIVE_LIMIT, maxi(0, GuildRules.ACTIVE_LIMIT - active.size())], 14, UiSkin.GOLD)
-	footer.add_child(summary)
-	footer.move_child(summary, 0)
-	if ids.is_empty():
-		info("No active quests. Accept one from Available." if viewing_active else
-			"No offers in this rotation. Check your active quests or return later.")
-		return
-	var split := panel.size.x >= 650.0
-	if not ids.has(quest_selected):
-		quest_selected = ids.front() if split else ""
-		quest_detail_open = false
-	if split or not quest_detail_open:
-		for id in ids:
-			quest_card(id, viewing_active, active.size())
-	if quest_selected.is_empty() or (not split and not quest_detail_open):
-		option("Back", leave_quests)
-		return
-	var detail := inspector(QUEST_TITLES[quest_selected], QUEST_ICONS[quest_selected], false, 0.44, 36) if split else rows
-	show_quest_detail(detail, footer, quest_selected, viewing_active, active.size())
-	option("Back", leave_quests if split else close_quest_detail)
-
-func leave_quests() -> void:
-	if quest_tab == "Sell Loot":
-		quest_tab = "Available"
-	quest_detail_open = false
-	service()
-
-func close_quest_detail() -> void:
-	quest_detail_open = false
-	quest_selected = ""
-	quests()
-
-func open_quest_tab(tab: String) -> void:
-	if tab == quest_tab:
-		return
-	if is_instance_valid(scroll):
-		scroll.scroll_vertical = 0
-	quest_selected = ""
-	quest_detail_open = false
-	quest_tab = tab
-	quests()
-
 func guild_card(parent: Container, label: String, action: Callable, accent: Color = UiSkin.LINE,
 		selected: bool = false) -> VBoxContainer:
 	var card := Button.new()
@@ -3414,55 +2713,6 @@ func progress_meter(value: int, maximum: int, tone: Color = MOSS) -> ProgressBar
 	meter.add_theme_stylebox_override("fill", UiSkin.box(tone, tone, 3))
 	return meter
 
-func select_quest(id: String) -> void:
-	quest_selected = id
-	quest_detail_open = true
-	quests()
-
-func quest_card(id: String, viewing_active: bool, active_count: int) -> void:
-	var definition: Array = GuildRules.QUESTS[id]
-	var column := guild_card(rows, QUEST_TITLES[id], select_quest.bind(id), UiSkin.GOLD, quest_selected == id)
-	var line := HBoxContainer.new()
-	column.add_child(line)
-	line.add_theme_constant_override("separation", 8)
-	line.add_child(UiSkin.image(Art.icon(QUEST_ICONS[id]), 25, 25))
-	var copy := UiSkin.title(QUEST_TITLES[id], 17)
-	copy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	line.add_child(copy)
-	line.add_child(currency_row(definition[2], 13, 16))
-	inspect_line(column, definition[0], UiSkin.TEXT)
-	if viewing_active:
-		var value := mini(GuildRules.progress(game.slot, GuildRules.record(game.slot, id)), int(definition[1]))
-		var label := "Ready to claim" if value >= definition[1] else "In progress"
-		inspect_line(column, "%s  •  %d / %d" % [label, value, definition[1]], UiSkin.GOOD if value >= definition[1] else UiSkin.MUTED)
-		column.add_child(progress_meter(value, definition[1]))
-	else:
-		inspect_line(column, "Quest limit reached" if active_count >= GuildRules.ACTIVE_LIMIT else "Available",
-			UiSkin.MUTED if active_count >= GuildRules.ACTIVE_LIMIT else UiSkin.GOOD)
-
-func show_quest_detail(detail: VBoxContainer, actions: Container, id: String, viewing_active: bool,
-		active_count: int) -> void:
-	var definition: Array = GuildRules.QUESTS[id]
-	if detail == rows:
-		detail.add_child(UiSkin.title(QUEST_TITLES[id], 19))
-	inspect_line(detail, definition[0], UiSkin.TEXT)
-	inspect_line(detail, QUEST_CONDITIONS[id])
-	coin_line(detail, "Reward", definition[2])
-	if viewing_active:
-		var value := mini(GuildRules.progress(game.slot, GuildRules.record(game.slot, id)), int(definition[1]))
-		var complete: bool = value >= definition[1]
-		inspect_line(detail, "%d / %d  •  %s" % [value, definition[1], "Ready to claim" if complete else "In progress"])
-		detail.add_child(progress_meter(value, definition[1]))
-		button_on(actions, "Abandon", confirm_abandon.bind(id))
-		if complete:
-			button_on(actions, "Claim", claim_quest.bind(id), true, true)
-	else:
-		var room := active_count < GuildRules.ACTIVE_LIMIT
-		if not room:
-			inspect_line(detail, "All three quest slots are in use.", UiSkin.BAD)
-			button_on(actions, "View active", open_quest_tab.bind("Active"))
-		button_on(actions, "Accept", accept_quest.bind(id), room, true)
-
 func coin_line(parent: Container, caption: String, amount: int) -> void:
 	var line := HBoxContainer.new()
 	line.add_theme_constant_override("separation", 9)
@@ -3497,183 +2747,6 @@ func guild_filters(options: Array, selected: String, on_change: Callable, icons:
 	if is_instance_valid(current):
 		strip.ensure_control_visible.call_deferred(current)
 
-func achievement_gallery() -> void:
-	var overview := top_row()
-	overview.add_child(UiSkin.image(Art.icon("crown"), 27, 27))
-	var count: int = Achievements.ENTRIES.filter(func(entry): return entry[0] in game.slot.achievements).size()
-	var total: int = Achievements.ENTRIES.size()
-	overview.add_child(UiSkin.label("Earned %d / %d (%d%%)" % [count, total, floori(100.0 * count / total)], 16, UiSkin.GOLD))
-	var meter := progress_meter(count, total)
-	meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	meter.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	overview.add_child(meter)
-	var groups := Achievements.gallery_groups()
-	for category in Achievements.CATEGORIES:
-		var header := HBoxContainer.new()
-		header.add_child(UiSkin.image(Art.icon(Achievements.CATEGORIES[category]), 23, 23))
-		var entries: Array = Achievements.ENTRIES.filter(func(entry): return entry[2] == category)
-		var earned: int = entries.filter(func(entry): return entry[0] in game.slot.achievements).size()
-		header.add_child(UiSkin.title("%s   %d / %d" % [category, earned, entries.size()], 17))
-		rows.add_child(header)
-		var deck := GridContainer.new()
-		deck.mouse_filter = Control.MOUSE_FILTER_PASS
-		deck.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		deck.add_theme_constant_override("h_separation", 12)
-		deck.add_theme_constant_override("v_separation", 12)
-		rows.add_child(deck)
-		deck.resized.connect(func(): deck.columns = clampi(floori((deck.size.x + 12.0) / 250.0), 1, 3))
-		deck.columns = clampi(floori((panel.size.x - 38.0) / 250.0), 1, 3)
-		for group in groups:
-			if group.members.front()[2] == category:
-				achievement_card(deck, group)
-
-func achievement_status(entry: Array) -> String:
-	if Achievements.claimed(game.slot, entry[0]):
-		return "Claimed"
-	if entry[0] in game.slot.achievements:
-		return "Earned · Unclaimed"
-	return "In progress" if Achievements.progress(game.slot, entry) > 0 else "Not started"
-
-func achievement_card(deck: GridContainer, group: Dictionary) -> void:
-	var members: Array = group.members
-	var grouped := members.size() > 1
-	var outstanding: Array = members.filter(func(member):
-		return member[0] in game.slot.achievements and not Achievements.claimed(game.slot, member[0]))
-	var entry: Array = outstanding.front() if not outstanding.is_empty() else Achievements.next_tier(members, game.slot.achievements)
-	var status_text := achievement_status(entry)
-	var earned: bool = entry[0] in game.slot.achievements
-	var name_text: String = "%s, %s" % [entry[1], status_text]
-	if grouped:
-		name_text += ", view all tiers"
-	var column := guild_card(deck, name_text, achievement_detail.bind(group), UiSkin.GOOD if earned else UiSkin.LINE)
-	var card: Button = column.get_parent()
-	card.custom_minimum_size.x = 208
-	var header := HBoxContainer.new()
-	column.add_child(header)
-	header.add_child(UiSkin.image(Art.icon(group.icon), 23, 25))
-	var heading := UiSkin.title(entry[1], 16)
-	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	heading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	header.add_child(heading)
-	if earned:
-		header.add_child(UiSkin.image(Art.icon("achievement_earned"), 16, 16))
-	if grouped:
-		header.add_child(UiSkin.label("›", 20, UiSkin.GOLD))
-	inspect_line(column, entry[3], UiSkin.TEXT)
-	var value := Achievements.progress(game.slot, entry)
-	achievement_progress_line(column, entry, value, status_text, earned)
-	column.add_child(progress_meter(value, entry[6]))
-	if grouped:
-		inspect_line(column, achievement_tier_summary(members), UiSkin.GOOD if earned else UiSkin.GOLD)
-
-func achievement_tier_summary(members: Array) -> String:
-	var count := members.filter(func(member): return member[0] in game.slot.achievements).size()
-	if count == members.size():
-		return "All tiers earned  •  %d / %d" % [count, members.size()]
-	return "%d / %d tiers earned" % [count, members.size()]
-
-func achievement_progress_line(parent: Container, entry: Array, value: int, status_text: String, earned: bool) -> void:
-	var tone: Color = UiSkin.GOOD if earned else UiSkin.MUTED
-	if entry[5] != "wallet":
-		inspect_line(parent, "%s  ·  %d / %d" % [status_text, mini(value, entry[6]), entry[6]], tone)
-		return
-	inspect_line(parent, status_text, tone)
-	var line := HBoxContainer.new()
-	parent.add_child(line)
-	line.add_child(currency_row(mini(value, entry[6]), 12, 15))
-	line.add_child(UiSkin.label("/", 12))
-	line.add_child(currency_row(entry[6], 12, 15))
-
-func achievement_detail(group: Dictionary, gallery_offset: int = -1) -> void:
-	var offset := scroll.scroll_vertical if gallery_offset < 0 else gallery_offset
-	var members: Array = group.members
-	var grouped := members.size() > 1
-	open_panel(group.label if grouped else "Achievement Detail", 840, 506)
-	var header := top_row()
-	header.add_child(UiSkin.image(Art.icon(group.icon), 27, 27))
-	header.add_child(UiSkin.label(achievement_tier_summary(members), 16, UiSkin.GOLD))
-	for entry in members:
-		var sheet := inset_column(rows)
-		sheet.add_theme_constant_override("separation", 6)
-		var earned: bool = entry[0] in game.slot.achievements
-		var frame := HBoxContainer.new()
-		frame.add_theme_constant_override("separation", 16)
-		sheet.add_child(frame)
-		var condition := VBoxContainer.new()
-		condition.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		frame.add_child(condition)
-		illustrated_line(condition, entry[4], entry[1], entry[3], 28)
-		var value := Achievements.progress(game.slot, entry)
-		achievement_progress_line(condition, entry, value, achievement_status(entry), earned)
-		var payout := VBoxContainer.new()
-		payout.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		payout.custom_minimum_size.x = 146
-		payout.add_theme_constant_override("separation", 5)
-		frame.add_child(payout)
-		var reward: Array = Achievements.REWARDS[entry[0]]
-		if reward[0] > 0:
-			coin_line(payout, "Reward", reward[0])
-		if reward[1] > 0:
-			inspect_line(payout, "+%d attribute points" % reward[1], UiSkin.GOLD)
-		if reward.size() == 4:
-			var line := HBoxContainer.new()
-			line.add_child(UiSkin.image(Art.icon(Art.item_icon(reward[2])), 18, 18))
-			inspect_line(line, "%d × %s" % [reward[3], reward[2]])
-			payout.add_child(line)
-		if earned and not Achievements.claimed(game.slot, entry[0]):
-			button_on(payout, "Claim reward", claim_achievement.bind(entry[0], group, offset), true, true)
-		var timestamp: int = game.slot.get("achievement_dates", {}).get(entry[0], 0)
-		if timestamp > 0 and earned:
-			inspect_line(payout, "Earned " + Time.get_date_string_from_unix_time(timestamp))
-		sheet.add_child(progress_meter(value, entry[6]))
-	option("Back", func():
-		quests()
-		restore_scroll(scroll, offset))
-
-func claim_achievement(id: String, group: Dictionary, offset: int) -> void:
-	var next: Dictionary = game.slot.duplicate(true)
-	if not Achievements.claim(next, id):
-		return
-	if game.commit(next):
-		achievement_detail(group, offset)
-		message_in_panel("Reward claimed.")
-	else:
-		message_in_panel(game.message)
-
-func confirm_abandon(id: String) -> void:
-	var active := GuildRules.record(game.slot, id)
-	if not active.is_empty() and not active.claimed:
-		var consequence := "Progress on this quest will be discarded."
-		if id == "Materials":
-			consequence = "This removes the quest from your journal. You keep the Goblin Ears in your pack."
-		show_confirmation("Abandon quest?", "%s\n\n%s" % [GuildRules.QUESTS[id][0], consequence],
-			"Abandon", abandon_quest.bind(id), "", QUEST_ICONS[id])
-
-func accept_quest(id: String) -> void:
-	var next: Dictionary = game.slot.duplicate(true)
-	if not GuildRules.accept(next, id, game.time()):
-		message_in_panel("This quest is unavailable or your journal is full.")
-	elif game.commit(next):
-		quest_detail_open = false
-		quests()
-		message_in_panel("Quest accepted.")
-
-func claim_quest(id: String) -> void:
-	var next: Dictionary = game.slot.duplicate(true)
-	if GuildRules.claim(next, id) and game.commit(next):
-		quest_detail_open = false
-		quests()
-		panel_money("Quest reward claimed", GuildRules.QUESTS[id][2])
-
-func abandon_quest(id: String) -> void:
-	var next: Dictionary = game.slot.duplicate(true)
-	var active := GuildRules.record(next, id)
-	if not active.is_empty() and not active.claimed:
-		next.quests.erase(active)
-		if game.commit(next):
-			quest_detail_open = false
-			quests()
-
 func audio_settings(back: Callable) -> void:
 	open_panel("Audio & graphics", 640, 445)
 	var quality_row := top_row()
@@ -3699,3 +2772,39 @@ func audio_settings(back: Callable) -> void:
 func present_boss_alert() -> void:
 	if game.world == "Dungeon" and not game.blocked and not game.save_blocked and not game.combat.pending_boss_alert.is_empty():
 		show_map()
+
+func switch_storage(withdraw: bool) -> void:
+	storage_screen.switch_storage(withdraw)
+
+func storage() -> void:
+	storage_screen.storage()
+
+func supplies() -> void:
+	merchant_screen.supplies()
+
+func gear_offers() -> void:
+	merchant_screen.gear_offers()
+
+func select_offer(id: String) -> void:
+	merchant_screen.select_offer(id)
+
+func confirm_supply_purchase(id: String, epoch: int, origin: PanelContainer) -> void:
+	merchant_screen.confirm_supply_purchase(id, epoch, origin)
+
+func sell() -> void:
+	merchant_screen.sell()
+
+func set_sale_bulk(enabled: bool) -> void:
+	merchant_screen.set_sale_bulk(enabled)
+
+func select_all_sale() -> void:
+	merchant_screen.select_all_sale()
+
+func quests() -> void:
+	guild_journal.quests()
+
+func open_quest_tab(tab: String) -> void:
+	guild_journal.open_quest_tab(tab)
+
+func confirm_abandon(id: String) -> void:
+	guild_journal.confirm_abandon(id)
