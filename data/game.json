@@ -1,0 +1,31 @@
+{
+  "classes": {
+    "Warrior": ["Whirlwind", "Power Strike"],
+    "Guardian": ["Taunt", "Iron Defense"],
+    "Assassin": ["Shadow Step", "Fatal Strike"],
+    "Ranger": ["Piercing Arrow", "Arrow Rain"],
+    "Mage": ["Fireball", "Frost Nova"],
+    "Cleric": ["Heal", "Holy Sanctuary"]
+  },
+  "buildings": ["Home", "General Shop", "Blacksmith", "Alchemist", "Adventurers' Guild", "Enchanter"],
+  "difficulties": ["Normal", "Hard", "Expert", "Nightmare", "Abyssal"],
+  "levels": [
+    ["Goblin Ruins", "Goblin King", ["Goblin", "Slime"], 900, 20, 115, "King's Crown"],
+    ["Venom Caverns", "Spider Queen", ["Giant Spider", "Slime"], 1500, 26, 180, "Queen's Silk"],
+    ["Orc Stronghold", "Orc Warlord", ["Orc", "War Wolf", "Goblin"], 2400, 35, 285, "Warlord's Crest"],
+    ["Forgotten Mines", "Ancient Golem", ["Ogre", "Stone Golem"], 3600, 45, 435, "Ancient Heart"],
+    ["Forsaken Sanctuary", "Undead Sovereign", ["Skeleton", "Undead Knight"], 5200, 58, 640, "Sovereign's Seal"]
+  ],
+  "enemies": {
+    "Slime": [55, 8, 2, 8, 0, 1, "Slime Gel"],
+    "Goblin": [80, 12, 4, 12, 0, 2, "Goblin Ear"],
+    "Giant Spider": [100, 15, 5, 18, 1, 3, "Venom Sac"],
+    "War Wolf": [125, 18, 6, 22, 1, 3, "Wolf Fang"],
+    "Orc": [180, 23, 12, 30, 2, 4, "Orc Tusk"],
+    "Ogre": [320, 35, 18, 48, 3, 7, "Ogre Bone"],
+    "Stone Golem": [360, 32, 30, 55, 4, 8, "Golem Core"],
+    "Skeleton": [240, 29, 16, 40, 3, 6, "Ancient Bone"],
+    "Undead Knight": [400, 42, 28, 70, 5, 11, "Cursed Steel"]
+  },
+  "rarities": ["Common", "Uncommon", "Rare", "Epic", "Legendary", "Mythic"]
+}
