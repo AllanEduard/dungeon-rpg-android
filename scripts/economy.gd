@@ -2,6 +2,7 @@ extends RefCounted
 
 # Values are integer bronze. Loot values are independent of retail markups.
 const STARTING_BRONZE := 225
+const PLAYTEST_GRANT_BRONZE := 1_000 * 100
 const GEAR_PRICES := [165, 425, 1220, 3390, 8650, 18900]
 const GEAR_TIER_STEP := [140, 475, 1240, 2900, 6250, 13000]
 const GEAR_RESALE := [15, 23, 36, 62, 104, 175]

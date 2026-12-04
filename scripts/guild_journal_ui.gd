@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Achievements = preload("res://scripts/achievements.gd")
+const AchievementRules = preload("res://scripts/achievement_rules.gd")
 const GuildRules = preload("res://scripts/guild.gd")
 const UiSkin = preload("res://scripts/ui_skin.gd")
 const Art = preload("res://scripts/rpg_art.gd")
@@ -181,18 +182,18 @@ func achievement_gallery() -> void:
 				achievement_card(deck, group)
 
 func achievement_status(entry: Array) -> String:
-	if Achievements.claimed(ui.game.slot, entry[0]):
+	if AchievementRules.claimed(ui.game.slot, entry[0]):
 		return "Claimed"
 	if entry[0] in ui.game.slot.achievements:
 		return "Earned · Unclaimed"
-	return "In progress" if Achievements.progress(ui.game.slot, entry) > 0 else "Not started"
+	return "In progress" if AchievementRules.progress(ui.game.slot, entry) > 0 else "Not started"
 
 func achievement_card(deck: GridContainer, group: Dictionary) -> void:
 	var members: Array = group.members
 	var grouped := members.size() > 1
 	var outstanding: Array = members.filter(func(member):
-		return member[0] in ui.game.slot.achievements and not Achievements.claimed(ui.game.slot, member[0]))
-	var entry: Array = outstanding.front() if not outstanding.is_empty() else Achievements.next_tier(members, ui.game.slot.achievements)
+		return member[0] in ui.game.slot.achievements and not AchievementRules.claimed(ui.game.slot, member[0]))
+	var entry: Array = outstanding.front() if not outstanding.is_empty() else AchievementRules.next_tier(members, ui.game.slot.achievements)
 	var status_text := achievement_status(entry)
 	var earned: bool = entry[0] in ui.game.slot.achievements
 	var name_text: String = "%s, %s" % [entry[1], status_text]
@@ -213,7 +214,7 @@ func achievement_card(deck: GridContainer, group: Dictionary) -> void:
 	if grouped:
 		header.add_child(UiSkin.label("›", 20, UiSkin.GOLD))
 	ui.inspect_line(column, entry[3], UiSkin.TEXT)
-	var value := Achievements.progress(ui.game.slot, entry)
+	var value := AchievementRules.progress(ui.game.slot, entry)
 	achievement_progress_line(column, entry, value, status_text, earned)
 	column.add_child(ui.progress_meter(value, entry[6]))
 	if grouped:
@@ -256,7 +257,7 @@ func achievement_detail(group: Dictionary, gallery_offset: int = -1) -> void:
 		condition.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		frame.add_child(condition)
 		ui.illustrated_line(condition, entry[4], entry[1], entry[3], 28)
-		var value := Achievements.progress(ui.game.slot, entry)
+		var value := AchievementRules.progress(ui.game.slot, entry)
 		achievement_progress_line(condition, entry, value, achievement_status(entry), earned)
 		var payout := VBoxContainer.new()
 		payout.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -273,7 +274,7 @@ func achievement_detail(group: Dictionary, gallery_offset: int = -1) -> void:
 			line.add_child(UiSkin.image(Art.icon(Art.item_icon(reward[2])), 18, 18))
 			ui.inspect_line(line, "%d × %s" % [reward[3], reward[2]])
 			payout.add_child(line)
-		if earned and not Achievements.claimed(ui.game.slot, entry[0]):
+		if earned and not AchievementRules.claimed(ui.game.slot, entry[0]):
 			ui.button_on(payout, "Claim reward", claim_achievement.bind(entry[0], group, offset), true, true)
 		var timestamp: int = ui.game.slot.get("achievement_dates", {}).get(entry[0], 0)
 		if timestamp > 0 and earned:
@@ -285,7 +286,7 @@ func achievement_detail(group: Dictionary, gallery_offset: int = -1) -> void:
 
 func claim_achievement(id: String, group: Dictionary, offset: int) -> void:
 	var next: Dictionary = ui.game.slot.duplicate(true)
-	if not Achievements.claim(next, id):
+	if not AchievementRules.claim(next, id):
 		return
 	if ui.game.commit(next):
 		achievement_detail(group, offset)

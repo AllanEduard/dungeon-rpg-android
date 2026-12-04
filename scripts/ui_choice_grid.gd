@@ -5,19 +5,21 @@ const CELL := Vector2(122, 118)
 const GAP := 12
 
 var cell_size := CELL
+var gap := GAP
 var column_limit := 8
 var stretch_cards := false
 var icon_height := 46.0
+var content_alignment := BoxContainer.ALIGNMENT_CENTER
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_PASS
-	add_theme_constant_override("h_separation", GAP)
-	add_theme_constant_override("v_separation", GAP)
+	add_theme_constant_override("h_separation", gap)
+	add_theme_constant_override("v_separation", gap)
 	resized.connect(fit)
 	call_deferred("fit")
 
 func fit() -> void:
-	columns = clampi(floori((size.x + GAP) / (cell_size.x + GAP)), 1, column_limit)
+	columns = clampi(floori((size.x + gap) / (cell_size.x + gap)), 1, column_limit)
 
 func choice(title: String, icon: Texture2D, caption: String, action: Callable, enabled: bool,
 		accent: Color, selected: bool, portrait: bool = false, details: Array = [], caption_icon: Texture2D = null) -> Button:
@@ -45,7 +47,7 @@ func choice(title: String, icon: Texture2D, caption: String, action: Callable, e
 	content.offset_right = -9
 	content.offset_top = 7
 	content.offset_bottom = -7
-	content.alignment = BoxContainer.ALIGNMENT_CENTER
+	content.alignment = content_alignment
 	content.add_theme_constant_override("separation", 4)
 	button.add_child(content)
 	var height := maxf(icon_height, 52.0) if portrait else icon_height

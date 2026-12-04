@@ -10,7 +10,7 @@ const Saves = preload("res://scripts/save_store.gd")
 const Maze = preload("res://scripts/maze.gd")
 const Shop = preload("res://scripts/market.gd")
 const Combat = preload("res://scripts/raid_combat.gd")
-const Achievements = preload("res://scripts/achievements.gd")
+const AchievementRules = preload("res://scripts/achievement_rules.gd")
 const GuildRules = preload("res://scripts/guild.gd")
 const Interface = preload("res://scripts/game_ui.gd")
 const Layout = preload("res://scripts/world_layout.gd")
@@ -101,8 +101,8 @@ func commit(candidate: Dictionary, announce: bool = true) -> bool:
 		else:
 			candidate.restored_trophies[id] = mini(remaining, candidate.restored_trophies[id])
 	Expeditions.normalize(candidate)
-	Achievements.seed_legacy(candidate)
-	Achievements.evaluate(candidate, candidate.last_seen if announce else 0)
+	AchievementRules.seed_legacy(candidate)
+	AchievementRules.evaluate(candidate, candidate.last_seen if announce else 0)
 	var earned: Array = []
 	if announce and slot.get("slot") == candidate.slot:
 		for id in candidate.achievements:
@@ -120,7 +120,7 @@ func commit(candidate: Dictionary, announce: bool = true) -> bool:
 func read_character(index: int) -> Dictionary:
 	var saved := saves.read(index)
 	if not saved.is_empty() and saved.get("wearable_version", 0) < 1:
-		Achievements.seed_legacy(saved)
+		AchievementRules.seed_legacy(saved)
 		preload("res://scripts/wearable_migration.gd").migrate(saved)
 	return saved if content.classes.has(saved.get("class", "")) else {}
 
@@ -128,11 +128,12 @@ func select_slot(index: int, job: String = "", character_name: String = "") -> b
 	if index < 1 or index > 3:
 		return false
 	var saved := read_character(index)
+	var new_character := saved.is_empty()
 	if not saved.is_empty():
 		Expeditions.normalize(saved)
-		Achievements.seed_legacy(saved)
-		Achievements.evaluate(saved)
-	if saved.is_empty():
+		AchievementRules.seed_legacy(saved)
+		AchievementRules.evaluate(saved)
+	if new_character:
 		if saves.has_files(index):
 			notify_user("This save could not be read.")
 			return false
@@ -147,13 +148,18 @@ func select_slot(index: int, job: String = "", character_name: String = "") -> b
 		gear.slot = "Weapon"
 		Shop.award_gear(saved, gear)
 		Shop.equip(saved, gear)
-		if not commit(saved, false):
-			return false
-	elif not saved.raid.is_empty():
+	var grant_gold: bool = OS.is_debug_build() and OS.has_feature("playtest_gold") and not saved.get("playtest_gold_granted", false)
+	if grant_gold:
+		saved.bronze += Economy.PLAYTEST_GRANT_BRONZE
+		saved.playtest_gold_granted = true
+	if not saved.raid.is_empty():
 		var end_time := mini(Rules.now(saved, int(Time.get_unix_time_from_system())), saved.raid.last_activity)
 		if not commit(Rules.finish(saved, "Defeat", end_time), false):
 			return false
 		notify_user("Unfinished raid resolved as defeat.")
+	elif new_character or grant_gold:
+		if not commit(saved, false):
+			return false
 	else:
 		slot = saved
 	ui.clear_achievement_toast()

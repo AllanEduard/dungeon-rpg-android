@@ -6,6 +6,7 @@ const Items = preload("res://scripts/consumables.gd")
 const Encounter = preload("res://scripts/dungeon_encounter.gd")
 
 const Achievements = preload("res://scripts/achievements.gd")
+const AchievementRules = preload("res://scripts/achievement_rules.gd")
 const Art = preload("res://scripts/rpg_art.gd")
 const Advance = preload("res://scripts/advancement.gd")
 const Migration = preload("res://scripts/wearable_migration.gd")
@@ -295,7 +296,8 @@ func test_scene() -> void:
 			check(game.blocked and services != null and services.columns == 5 and services.get_child_count() == 7,
 				"Guild interaction opens all seven services in five columns")
 		else:
-			check(game.blocked and game.ui.rows.get_child_count() >= 2, "Working service %d" % index)
+			check(game.blocked and panel_button(game.ui.panel, "×") != null
+				and not game.ui.rows.find_children("*", "Button", true, false).is_empty(), "Working service %d" % index)
 		game.ui.close_panel()
 		game.pos = game.EXIT
 		game.interact()
@@ -514,6 +516,8 @@ func drag_touch(start: Vector2, stop: Vector2) -> void:
 func test_profile_and_hotbar(game) -> void:
 	var legacy := Rules.new_slot(1, "Warrior", game.time())
 	legacy.erase("hotbar")
+	legacy.erase("achievement_stats")
+	legacy.erase("achievement_dates")
 	legacy.revision = game.saves.read(1).revision
 	legacy.bronze = 83_125
 	legacy.level = 5
@@ -541,6 +545,9 @@ func test_profile_and_hotbar(game) -> void:
 	game.ui.refresh()
 	check(game.slot.bronze == legacy.bronze and not game.slot.has("hotbar") and Rules.hotbar(game.slot) == Rules.DEFAULT_HOTBAR,
 		"Old wallets, equipment and inventory load with virtual hotbar defaults")
+	check(game.slot.achievement_stats.get("gear_found") == legacy.gear.size()
+		and "gear_collector_1" in game.slot.achievements and game.slot.achievement_dates.is_empty(),
+		"Loading an old save restores achievement progress without assigning an unlock date")
 	await tap_touch(game.ui.profile_target.get_global_rect().end - Vector2(3, 3))
 	check(game.ui.heading_text == "Character profile" and game.blocked, "Touch anywhere on player panel opens profile")
 	if game.ui.heading_text != "Character profile":
@@ -903,7 +910,19 @@ func test_presentation(game) -> void:
 		fixture.items["Test material %02d" % index] = index + 1
 	game.slot = fixture
 
-	game.ui.inventory()
+	game.controls("Pause")
+	var pack: Button
+	if is_instance_valid(game.ui.panel):
+		for card in game.ui.rows.find_children("*", "Button", true, false):
+			if card.accessibility_name == "Adventurer’s pack":
+				pack = card
+				break
+	check(game.ui.heading_text == "Paused" and is_instance_valid(pack), "Pause control opens the menu with a pack action")
+	if is_instance_valid(pack):
+		pack.pressed.emit()
+	check(game.ui.heading_text == "Adventurer’s pack" and game.blocked, "Pack action opens inventory from Pause")
+	if game.ui.heading_text != "Adventurer’s pack":
+		game.ui.inventory()
 	await process_frame
 	await process_frame
 	await check_long_list(game, "Equipment")
@@ -930,6 +949,28 @@ func test_presentation(game) -> void:
 	check(game.ui.heading_text == "Character profile" and game.ui.pending_add.size() == 6, "Legacy Attributes opens the unified profile with six stats")
 	check(game.saves.read(1) == original, "Visiting panels preserves existing save bytes and state")
 
+	var service_tiles := [
+		["Rest", "Storage"],
+		["Buy Supplies", "Sell Loot"],
+		["Buy Gear", "Sell Loot", "Craft Weapon", "Upgrade"],
+		["Buy Supplies", "Brew Supplies"],
+		[],
+		["Enchant Gear"],
+	]
+	var full_panel: Rect2 = game.ui.view_safe.grow(-14)
+	check(game.ui.panel.get_global_rect() == full_panel, "Attributes uses the Guild panel margins")
+	var original_safe: Rect2 = game.ui.view_safe
+	game.ui.view_safe = original_safe.grow_individual(-36, -12, -20, -8)
+	full_panel = game.ui.view_safe.grow(-14)
+	game.ui.fit_panel()
+	await process_frame
+	check(game.ui.panel.get_global_rect() == full_panel, "Attributes fits asymmetric safe-area insets")
+	game._notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	check(game.ui.heading_text == "Adventurer’s pack" and game.blocked, "Back returns from the profile to the pack")
+	game._notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	check(game.ui.heading_text == "Paused" and game.blocked, "Back returns from the pack to Pause")
+	game._notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	check(not game.blocked, "Back from Pause resumes gameplay")
 	for building in range(6):
 		game.building = building
 		game.ui.service()
@@ -945,8 +986,35 @@ func test_presentation(game) -> void:
 				"All guild service tiles are accessible")
 		else:
 			var portraits: Array = game.ui.rows.find_children("*", "TextureRect", true, false)
-			check(not portraits.is_empty() and portraits[0].texture.region == Art.region(Art.NPC_KEYS[building]), "Distinct service portrait %d" % building)
-			check(game.ui.rows.find_children("*", "Button", true, false).size() > 0, "Service actions are accessible %d" % building)
+			check(not portraits.is_empty() and portraits[0].texture.atlas == Art.ACTORS
+				and Art.region(Art.NPC_KEYS[building]).encloses(portraits[0].texture.region), "Distinct service portrait %d" % building)
+			var buttons := game.ui.rows.find_children("*", "Button", true, false) as Array[Node]
+			check(buttons.map(func(card): return card.accessibility_name) == service_tiles[building]
+				and buttons.all(func(card): return card.size == Vector2(124, 124)), "Matching square service tiles %d" % building)
+		check(game.ui.panel.get_global_rect() == full_panel, "Guild panel margins at building %d" % building)
+		var exit := panel_button(game.ui.panel, "×")
+		if exit != null:
+			await tap_touch(exit.get_global_rect().get_center())
+		check(not game.blocked, "Touch exit returns to gameplay at building %d" % building)
+	game.ui.view_safe = original_safe
+	var main_saves: SaveStore = game.saves
+	var before_settings: Dictionary = game.slot
+	game.saves = SaveStore.new(main_saves.directory.path_join("settings"))
+	game.ui.pause_menu()
+	game.ui.audio_settings(game.ui.pause_menu)
+	await process_frame
+	await process_frame
+	var preference: bool = game.slot.recover_on_stairs
+	var recovery := panel_button(game.ui.panel, "Enabled" if preference else "Disabled")
+	check(recovery is CheckButton, "Floor Recovery is a toggle in Settings")
+	if recovery != null:
+		await tap_touch(recovery.get_global_rect().get_center())
+		check(game.saves.read(1).recover_on_stairs != preference and recovery.button_pressed != preference,
+			"Floor Recovery updates the displayed state and persists to the character save")
+		await tap_touch(recovery.get_global_rect().get_center())
+		check(game.saves.read(1).recover_on_stairs == preference, "Floor Recovery can switch back to the saved preference")
+	game.saves = main_saves
+	game.slot = before_settings
 	game.building = 0
 	game.ui.storage()
 	await process_frame
@@ -1104,10 +1172,10 @@ func test_achievement_catalog() -> void:
 				"level": sample.level = amount
 				"wallet": sample.bronze = amount
 				_: sample.achievement_stats[entry[5]] = amount
-			Achievements.evaluate(sample, 1234)
+			AchievementRules.evaluate(sample, 1234)
 			check(sample.achievements.has(entry[0]) == (delta >= 0), "%s threshold %+d" % [entry[1], delta])
 			if delta >= 0:
-				check(Achievements.progress(sample, entry) == entry[6] and sample.achievement_dates[entry[0]] == 1234,
+				check(AchievementRules.progress(sample, entry) == entry[6] and sample.achievement_dates[entry[0]] == 1234,
 					"Earned progress clamps and retains a date: " + entry[1])
 	check(ids.size() == 83 and category_counts == {
 		"Combat": 12, "Dungeon": 13, "Progression": 10, "Equipment": 10, "Party": 10, "Economy": 16, "Expedition": 12
@@ -1137,19 +1205,19 @@ func test_achievement_groups() -> void:
 	var hunt: Array = groups[1].members
 	for example in [[45, 0], [100, 1], [500, 2], [10000, 4]]:
 		test_slot.kills = example[0]
-		Achievements.evaluate(test_slot, 1234)
-		var preview := Achievements.next_tier(hunt, test_slot.achievements)
+		AchievementRules.evaluate(test_slot, 1234)
+		var preview := AchievementRules.next_tier(hunt, test_slot.achievements)
 		check(preview == hunt[example[1]], "Monster Hunter preview advances at %d kills" % example[0])
 	check(hunt.all(func(member): return member[0] in test_slot.achievements), "A single jump can award several tiers")
-	check(Achievements.next_tier(hunt, ["monster_hunter_2"]) == hunt[0],
+	check(AchievementRules.next_tier(hunt, ["monster_hunter_2"]) == hunt[0],
 		"Out-of-order earned tiers leave the earliest unearned tier as preview")
 
 func test_achievement_events(content: Dictionary) -> void:
 	var slot := Rules.new_slot(1, "Warrior", 1800)
 	slot.bronze = 1100
-	Achievements.evaluate(slot, 1800)
+	AchievementRules.evaluate(slot, 1800)
 	slot.bronze = 300
-	Achievements.evaluate(slot, 1801)
+	AchievementRules.evaluate(slot, 1801)
 	check("growing_fortune" in slot.achievements and slot.achievement_dates.growing_fortune == 1800,
 		"Spending preserves wallet badges and their dates")
 	MarketRules.stock(slot, content, 1800)
@@ -1166,10 +1234,10 @@ func test_achievement_events(content: Dictionary) -> void:
 		"Failed upgrade is excluded")
 	for step in 5:
 		check(Advance.advance(slot, gear, step + 1, rng), "Upgrade step +%d" % (step + 1))
-		Achievements.record_upgrade(slot, step + 1)
+		AchievementRules.record_upgrade(slot, step + 1)
 	check(slot.achievement_stats.upgrades == 5 and slot.achievement_stats.best_upgrade == 5
 		and slot.achievement_stats.gear_found == 1, "Upgrade counters exclude failures and item movement")
-	Achievements.evaluate(slot)
+	AchievementRules.evaluate(slot)
 	check(["first_upgrade", "improving_arsenal", "refined_arsenal"].all(func(id): return id in slot.achievements),
 		"Multiple upgrade milestones all unlock")
 	var offers := GuildRules.offers(slot, 1800)
@@ -1328,7 +1396,7 @@ func test_grouped_achievement_ui(game) -> void:
 	check(cards.size() == 33 and "Monster Hunter I" in labels and "Defeat 100 eligible dungeon enemies." in labels
 		and "In progress  ·  45 / 100" in labels and "0 / 5 tiers earned" in labels, "Category sections and honest family preview")
 	game.slot.kills = 100
-	Achievements.evaluate(game.slot, 1234)
+	AchievementRules.evaluate(game.slot, 1234)
 	game.ui.quests()
 	game.ui.scroll.scroll_vertical = 0
 	await process_frame
@@ -1353,7 +1421,7 @@ func test_grouped_achievement_ui(game) -> void:
 	var before: int = game.slot.bronze
 	claim.pressed.emit()
 	claim.pressed.emit()
-	check(game.slot.bronze == before + 20 and Achievements.claimed(game.saves.read(game.slot.slot), "monster_hunter_1"),
+	check(game.slot.bronze == before + 20 and AchievementRules.claimed(game.saves.read(game.slot.slot), "monster_hunter_1"),
 		"Repeated UI taps award the tier only once")
 	await process_frame
 	var detail_scroll: ScrollContainer = game.ui.scroll
@@ -1366,7 +1434,7 @@ func test_grouped_achievement_ui(game) -> void:
 	game._notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
 	check(game.ui.quest_tab == "Achievements", "Back closes detail and restores the gallery")
 	game.slot.kills = 10000
-	Achievements.evaluate(game.slot, 1235)
+	AchievementRules.evaluate(game.slot, 1235)
 	game.ui.quests()
 	await process_frame
 	cards = game.ui.rows.find_children("*", "Button", true, false)
@@ -1634,15 +1702,15 @@ func test_reward_claims() -> void:
 	for entry in Achievements.ENTRIES:
 		var reward: Array = Achievements.REWARDS[entry[0]]
 		check(reward.size() == 2 or Items.DEFINITIONS.has(reward[2]), "Reward contents use existing item IDs")
-	check(not Achievements.claim(slot, "boss_hunter_3"), "Locked reward is not payable")
+	check(not AchievementRules.claim(slot, "boss_hunter_3"), "Locked reward is not payable")
 	slot.achievements = ["boss_hunter_3", "safe_return_1", "wealthy_adventurer"]
 	var before: int = slot.bronze
-	check(Achievements.claim(slot, "boss_hunter_3") and store.write(slot), "Pay earned currency and AP in a single snapshot")
+	check(AchievementRules.claim(slot, "boss_hunter_3") and store.write(slot), "Pay earned currency and AP in a single snapshot")
 	slot = store.read(2)
-	check(slot.bronze == before + 2500 and slot.points == 5 and not Achievements.claim(slot, "boss_hunter_3"), "Reload prevents duplicate reward and retains bonus points")
-	check(Achievements.claim(slot, "safe_return_1") and slot.items[Items.RETURN] == 2, "Consumable reward uses existing inventory")
+	check(slot.bronze == before + 2500 and slot.points == 5 and not AchievementRules.claim(slot, "boss_hunter_3"), "Reload prevents duplicate reward and retains bonus points")
+	check(AchievementRules.claim(slot, "safe_return_1") and slot.items[Items.RETURN] == 2, "Consumable reward uses existing inventory")
 	slot.items[Items.SUPERIOR] = 9223372036854775807
-	check(not Achievements.claim(slot, "wealthy_adventurer") and not Achievements.claimed(slot, "wealthy_adventurer"), "Unaccepted items leave reward unclaimed")
+	check(not AchievementRules.claim(slot, "wealthy_adventurer") and not AchievementRules.claimed(slot, "wealthy_adventurer"), "Unaccepted items leave reward unclaimed")
 
 func test_expedition_scene(game) -> void:
 	var original: Dictionary = game.slot.duplicate(true)

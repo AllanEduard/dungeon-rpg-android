@@ -4,7 +4,7 @@ const Art = preload("res://scripts/rpg_art.gd")
 const UiSkin = preload("res://scripts/ui_skin.gd")
 const Market = preload("res://scripts/market.gd")
 const Advancement = preload("res://scripts/advancement.gd")
-const Achievements = preload("res://scripts/achievements.gd")
+const AchievementRules = preload("res://scripts/achievement_rules.gd")
 const ChoiceGrid = preload("res://scripts/ui_choice_grid.gd")
 
 var ui
@@ -35,6 +35,8 @@ func open(interface, slot: String, id: String, back: Callable, upgrade: bool = f
 	ui.shell_title.reparent(header)
 	ui.shell_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ui.shell_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	if smith:
+		ui.button_on(header, "Dismantle", ui.open_gear_browser.bind("Dismantle"))
 	var close: Button = ui.button_on(header, "×", back)
 	close.custom_minimum_size.x = 48
 	close.accessibility_name = "Close equipment"
@@ -300,7 +302,7 @@ func transact(id: String, target: int, current: int, revision: int) -> void:
 		Advancement.reset(piece)
 	elif Advancement.advance(candidate, piece, target, ui.game.rng):
 		for step in range(current + 1, target + 1):
-			Achievements.record_upgrade(candidate, step)
+			AchievementRules.record_upgrade(candidate, step)
 	else:
 		return
 	if ui.game.commit(candidate):

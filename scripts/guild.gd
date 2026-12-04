@@ -1,7 +1,7 @@
 class_name Guild
 extends RefCounted
 
-const Achievements = preload("res://scripts/achievements.gd")
+const AchievementRules = preload("res://scripts/achievement_rules.gd")
 const ACTIVE_LIMIT := 3
 const Rules = preload("res://scripts/rules.gd")
 const MarketRules = preload("res://scripts/market.gd")
@@ -66,7 +66,7 @@ static func claim(slot: Dictionary, id: String) -> bool:
 		return false
 	if id == "Materials":
 		Rules.add(slot.items, "Goblin Ear", -QUESTS[id][1])
-	Achievements.add(slot, "quest_claims")
+	AchievementRules.add(slot, "quest_claims")
 	quest.claimed = true
 	slot.bronze += QUESTS[id][2]
 	return true

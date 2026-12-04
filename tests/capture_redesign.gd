@@ -28,23 +28,31 @@ func capture() -> void:
 	game.ui.close_panel()
 	game.ui.open_profile(game.ui.close_panel)
 	await shot("character-profile")
+	game.ui.switch_profile_tab("Attributes")
+	await shot("character-attributes")
 	game.ui.audio_settings(game.ui.close_panel)
-	await shot("graphics-settings")
+	await shot("settings-floor-recovery")
 	game.ui.close_panel()
-	for building in range(6):
+	var services := ["home", "general-shop", "blacksmith", "alchemist", "adventurers-guild", "enchanter"]
+	for building in services.size():
 		game.world = "Interior"
 		game.building = building
 		game.pos = game.NPC + Vector2(0, 34)
 		game.frame_camera(1.0)
 		game.view.queue_redraw()
 		game.ui.refresh()
-		await shot("interior-%d" % building)
+		game.ui.service()
+		await shot(services[building])
+		if building == 2:
+			var craft_tile: Button = game.ui.rows.find_children("*", "Button", true, false)[2]
+			craft_tile.pressed.emit()
+			await shot("craft-weapon-quote")
 		if building == 4:
-			game.ui.service()
-			await shot("adventurers-guild")
 			if not await check_guild_services():
 				quit(1)
 				return
+		else:
+			game.ui.close_panel()
 	game.load_village(game.GATE)
 	game.rng.seed = 24057
 	game.raid_entry()

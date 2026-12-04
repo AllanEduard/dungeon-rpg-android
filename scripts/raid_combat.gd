@@ -11,7 +11,7 @@ const Economy = preload("res://scripts/economy.gd")
 
 const Rules = preload("res://scripts/rules.gd")
 const Maze = preload("res://scripts/maze.gd")
-const Achievements = preload("res://scripts/achievements.gd")
+const AchievementRules = preload("res://scripts/achievement_rules.gd")
 const GuildRules = preload("res://scripts/guild.gd")
 const MarketRules = preload("res://scripts/market.gd")
 const ATTACK_DELAY := 0.48
@@ -194,7 +194,7 @@ func discover_boss(group: Dictionary, staging: Vector2) -> void:
 		return
 	var next: Dictionary = game.slot.duplicate(true)
 	next.raid.boss_discovered = next.raid.floor
-	Achievements.add(next, "ai_discoveries")
+	AchievementRules.add(next, "ai_discoveries")
 	if game.commit(next):
 		game.revealed[game.maze.boss] = true
 		group.mode = "Hold"
@@ -841,7 +841,7 @@ func hit_enemy(enemy: Dictionary, raw: float, source: String = "", critical: boo
 	if participating.has(Expeditions.MAIN):
 		Rules.gain_xp(next, experience)
 	if enemy.boss and participating.size() >= 2:
-		Achievements.add(next, "joint_bosses")
+		AchievementRules.add(next, "joint_bosses")
 	next.kills += 1
 	raid.kills += 1
 	Rules.achievement(next, "First Kill")
@@ -856,11 +856,11 @@ func hit_enemy(enemy: Dictionary, raw: float, source: String = "", critical: boo
 	GuildRules.advance(next, "Kills")
 	if scale > 1.0:
 		GuildRules.advance(next, "Corruption")
-		Achievements.add(next, "corrupted")
+		AchievementRules.add(next, "corrupted")
 	if enemy.boss:
 		GuildRules.advance(next, "Bosses")
-		Achievements.add(next, "bosses")
-		Achievements.add(next, "floors")
+		AchievementRules.add(next, "bosses")
+		AchievementRules.add(next, "floors")
 		raid.bosses += 1
 		raid.cleared = true
 	complete_kill(next, enemy, scale)

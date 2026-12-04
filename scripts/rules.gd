@@ -2,7 +2,7 @@ class_name GameRules
 extends RefCounted
 
 const Expeditions = preload("res://scripts/expeditions.gd")
-const Achievements = preload("res://scripts/achievements.gd")
+const AchievementRules = preload("res://scripts/achievement_rules.gd")
 const Economy = preload("res://scripts/economy.gd")
 const Items = preload("res://scripts/consumables.gd")
 
@@ -119,7 +119,7 @@ static func start_raid(slot: Dictionary, time: int, seed_value: int) -> bool:
 	Expeditions.normalize(slot)
 	var groups := Expeditions.plan(slot)
 	var deployed := Expeditions.deployed(groups)
-	Achievements.seed_legacy(slot)
+	AchievementRules.seed_legacy(slot)
 	slot.achievement_stats.deployed_max = maxi(slot.achievement_stats.get("deployed_max", 0), 1 + deployed.size())
 	slot.raid = {
 		"id": "%d-%d-%d" % [time, slot.revision, seed_value], "seed": seed_value,
@@ -134,7 +134,7 @@ static func start_raid(slot: Dictionary, time: int, seed_value: int) -> bool:
 static func rescue(slot: Dictionary, companion: Dictionary) -> bool:
 	if companion.get("down", 0.0) <= 0.0 or not use(slot, Items.FEATHER):
 		return false
-	Achievements.add(slot, "rescues")
+	AchievementRules.add(slot, "rescues")
 	companion.hp = max_hp(slot) * Items.DEFINITIONS[Items.FEATHER].heal
 	companion.down = 0.0
 	return true
@@ -170,8 +170,8 @@ static func finish(slot: Dictionary, outcome: String, time: int) -> Dictionary:
 		return result
 	if outcome == "Clear" and (raid.floor != 4 or not raid.cleared):
 		return result
-	Achievements.seed_legacy(result)
-	Achievements.record_raid(result, raid, outcome)
+	AchievementRules.seed_legacy(result)
+	AchievementRules.record_raid(result, raid, outcome)
 	var lost_coins := 0
 	var lost_materials := {}
 	if outcome == "Defeat":
@@ -201,7 +201,7 @@ static func finish(slot: Dictionary, outcome: String, time: int) -> Dictionary:
 	result.contracts = remaining
 	Expeditions.normalize(result)
 	if outcome == "Clear":
-		Achievements.record_company(result, raid)
+		AchievementRules.record_company(result, raid)
 		result.unlocked = maxi(result.unlocked, mini(4, raid.difficulty + 1))
 		result.clears += 1
 		achievement(result, "First Clear")

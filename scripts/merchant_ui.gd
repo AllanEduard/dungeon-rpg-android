@@ -21,6 +21,7 @@ var merchant_epoch := -1
 var quantity_label: Label
 var purchase_button: Button
 var merchant_controls: VBoxContainer
+var total_currency: HBoxContainer
 var quantity_minus: Button
 var quantity_plus: Button
 var quantity_max: Button
@@ -142,8 +143,8 @@ func supply_cards(deck: GridContainer, stock: Dictionary) -> void:
 	var totals := HBoxContainer.new()
 	merchant_controls.add_child(totals)
 	totals.add_child(UiSkin.label("Total", 16, UiSkin.GOLD))
-	ui.total_currency = ui.currency_row(0)
-	totals.add_child(ui.total_currency)
+	total_currency = ui.currency_row(0)
+	totals.add_child(total_currency)
 	purchase_button = ui.button_on(merchant_controls, "Buy", confirm_supply_purchase.bind(id, stock.window, ui.panel), true, true)
 	sync_purchase(maximum, item.price)
 	if maximum == 0:
@@ -156,7 +157,7 @@ func adjust_quantity(delta: int, maximum: int, unit: int) -> void:
 func sync_purchase(maximum: int, unit: int) -> void:
 	merchant_amount = clampi(merchant_amount, mini(1, maximum), maximum)
 	quantity_label.text = str(merchant_amount)
-	ui.fill_currency(ui.total_currency, unit * merchant_amount, 15, 19)
+	ui.fill_currency(total_currency, unit * merchant_amount, 15, 19)
 	quantity_minus.disabled = merchant_amount <= 1
 	quantity_plus.disabled = merchant_amount >= maximum
 	quantity_max.disabled = merchant_amount >= maximum

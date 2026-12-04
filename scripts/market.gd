@@ -1,7 +1,7 @@
 class_name Market
 extends RefCounted
 
-const Achievements = preload("res://scripts/achievements.gd")
+const AchievementRules = preload("res://scripts/achievement_rules.gd")
 const Economy = preload("res://scripts/economy.gd")
 
 const RARITY_WEIGHTS := [50.0, 27.0, 15.0, 6.0, 1.8, 0.2]
@@ -60,7 +60,7 @@ static func buy_supply(slot: Dictionary, content: Dictionary, name: String, quan
 		return false
 	GameRules.add(slot.items, name, quantity)
 	GameRules.add(slot.merchant.supplies, name, quantity)
-	Achievements.add(slot, "purchases")
+	AchievementRules.add(slot, "purchases")
 	return true
 
 static func buy_gear(slot: Dictionary, index: int) -> bool:
@@ -70,7 +70,7 @@ static func buy_gear(slot: Dictionary, index: int) -> bool:
 	if offer.bought or not GameRules.spend(slot, gear_price(offer.gear)):
 		return false
 	offer.bought = true
-	Achievements.add(slot, "purchases")
+	AchievementRules.add(slot, "purchases")
 	award_gear(slot, offer.gear.duplicate(true))
 	return true
 
@@ -92,7 +92,7 @@ static func equip(slot: Dictionary, gear: Dictionary) -> bool:
 	return true
 
 static func award_gear(slot: Dictionary, gear: Dictionary) -> void:
-	Achievements.add(slot, "gear_found")
+	AchievementRules.add(slot, "gear_found")
 	if slot.gear.size() >= GEAR_CAPACITY:
 		slot.overflow.append(gear)
 	else:
@@ -231,7 +231,7 @@ static func sell(slot: Dictionary, merchant: int, selection: Dictionary, epoch: 
 			slot.gear.erase(gear)
 			slot.overflow.erase(gear)
 			if not gear.get("sold_once", false):
-				Achievements.add(slot, "equipment_sales")
+				AchievementRules.add(slot, "equipment_sales")
 			gear.sold_once = true
 			record.gear = gear
 		else:
@@ -240,12 +240,12 @@ static func sell(slot: Dictionary, merchant: int, selection: Dictionary, epoch: 
 			if Economy.MATERIAL_RESALE.has(id) and merchant == 1:
 				var restored: int = mini(quantity, slot.restored_trophies.get(id, 0))
 				GameRules.add(slot.restored_trophies, id, -restored)
-				Achievements.add(slot, "trophy_sales", quantity - restored)
+				AchievementRules.add(slot, "trophy_sales", quantity - restored)
 			record.item = id
 		slot.buyback.entries["%d:%d" % [slot.revision, index]] = record
 		index += 1
 	slot.bronze += quote.total
-	Achievements.add(slot, "sales")
+	AchievementRules.add(slot, "sales")
 	return true
 
 static func buyback(slot: Dictionary, merchant: int, id: String, epoch: int) -> bool:
