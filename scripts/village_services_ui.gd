@@ -4,6 +4,7 @@ const Expeditions = preload("res://scripts/expeditions.gd")
 const Items = preload("res://scripts/consumables.gd")
 const Economy = preload("res://scripts/economy.gd")
 const Rules = preload("res://scripts/rules.gd")
+const Equipment = preload("res://scripts/equipment.gd")
 const MarketRules = preload("res://scripts/market.gd")
 const Achievements = preload("res://scripts/achievements.gd")
 const AchievementRules = preload("res://scripts/achievement_rules.gd")
@@ -13,12 +14,17 @@ const Art = preload("res://scripts/rpg_art.gd")
 
 const PanelNavigation = preload("res://scripts/panel_navigation.gd")
 
+const RECIPE_TILE_SIZE := Vector2(142, 158)
+const WEAPON_MATERIAL := "Slime Gel"
+const WEAPON_MATERIAL_COUNT := 4
+
 var ui
 var navigation: PanelNavigation
 
 var recruit_catalog := Art.COMPANIONS.merged(Expeditions.REINFORCEMENTS)
 var gear_context := ""
 var gear_selection := ""
+var recipe_selected := ""
 var contract_filter := "All"
 var contract_scroll := 0
 
@@ -74,7 +80,7 @@ func guild_tile(deck: GridContainer, caption: String, icon_id: String, action: C
 	entry.add_theme_font_size_override("font_size", 16)
 
 func open_service_panel(title_text: String, close_label: String) -> void:
-	navigation.open_panel(title_text, 650, 443, true)
+	navigation.open_panel(title_text)
 	navigation.header_exit(navigation.close_panel, close_label)
 	navigation.modal_back = navigation.close_panel
 	navigation.footer.hide()
@@ -87,7 +93,11 @@ func service_npc(region: HBoxContainer, index: int) -> VBoxContainer:
 	npc.add_child(UiSkin.label("Guild Master" if index == 4 else details[1], 16, UiSkin.MUTED))
 	var intro := HBoxContainer.new()
 	intro.add_theme_constant_override("separation", 8)
-	npc.add_child(intro)
+	if index == 4:
+		intro.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		navigation.scroll_list(npc).add_child(intro)
+	else:
+		npc.add_child(intro)
 	var portrait_texture := Art.portrait(Art.NPC_KEYS[index])
 	if index != 4:
 		# Trim the transparent padding shared by the village NPC atlas frames.
@@ -118,6 +128,9 @@ func service_npc(region: HBoxContainer, index: int) -> VBoxContainer:
 
 func service() -> void:
 	var job: int = ui.game.building
+	if job == 1:
+		ui.merchant_screen.open_general()
+		return
 	if job == 4:
 		guild_landing()
 		return
@@ -147,43 +160,62 @@ func service() -> void:
 		0:
 			navigation.tile(deck, "Rest", "bed", "", ui.storage_screen.rest)
 			navigation.tile(deck, "Storage", "chest", "", ui.storage_screen.switch_storage.bind(false))
-		1:
-			navigation.tile(deck, "Buy Supplies", "pack", "", ui.merchant_screen.supplies)
-			navigation.tile(deck, "Sell Loot", "coin", "", ui.merchant_screen.sell)
 		2:
-			navigation.tile(deck, "Buy Gear", "sword", "", ui.merchant_screen.gear_offers)
-			navigation.tile(deck, "Sell Loot", "coin", "", ui.merchant_screen.sell)
+			navigation.tile(deck, "Buy Equipment", "sword", "", ui.merchant_screen.gear_offers)
+			navigation.tile(deck, "Sell Items", "coin", "", ui.merchant_screen.sell)
 			navigation.tile(deck, "Craft Weapon", "hammer", "", craft_weapon_quote)
 			navigation.tile(deck, "Upgrade", "fire", "", open_gear_browser.bind("Upgrade"))
 		3:
-			navigation.tile(deck, "Buy Supplies", "elixir", "", ui.merchant_screen.supplies)
-			navigation.tile(deck, "Brew Supplies", "flask", "", recipes)
+			navigation.tile(deck, "Buy Potions", "elixir", "", ui.merchant_screen.supplies)
+			navigation.tile(deck, "Brew Potions", "flask", "", recipes)
 		5:
 			navigation.tile(deck, "Enchant Gear", "rune", "", open_gear_browser.bind("Enchant"))
 
 func recipes() -> void:
-	navigation.open_panel("Brew supplies", 820, 448)
-	var deck := navigation.grid()
+	navigation.open_panel("Brew Potions")
+	navigation.option("Back", service)
+	navigation.add_wallet()
+	if recipe_selected.is_empty():
+		recipe_selected = Items.RECIPES.keys().front()
+	var deck := navigation.grid(true)
+	deck.cell_size = RECIPE_TILE_SIZE
+	deck.stretch_cards = true
 	for item in Items.RECIPES:
 		var recipe: Array = Items.RECIPES[item]
-		var cost := "%s  %d / %d" % [recipe[0], ui.game.slot.items.get(recipe[0], 0), recipe[1]]
-		navigation.tile(deck, item, Art.item_icon(item), cost, inspect_recipe.bind(item), true,
-			UiSkin.LINE, false, false, recipe[2] if recipe[2] else -1)
-	navigation.option("Back", service)
+		var rarity: int = Items.DEFINITIONS[item].rarity
+		navigation.tile(deck, item, Art.item_icon(item), ui.game.content.rarities[rarity], select_recipe.bind(item),
+			true, UiSkin.RARITY[rarity], item == recipe_selected, false, recipe[2] if recipe[2] else -1)
+	show_recipe(recipe_selected)
 
-func inspect_recipe(item: String) -> void:
+func select_recipe(item: String) -> void:
+	recipe_selected = item
+	recipes()
+
+func show_recipe(item: String) -> void:
 	var recipe: Array = Items.RECIPES[item]
 	var held: int = ui.game.slot.items.get(recipe[0], 0)
-	navigation.open_panel(item, 629, 398)
-	navigation.illustrated_line(navigation.rows, Art.item_icon(item), item, ui.bag.item_description(item), 46)
-	navigation.value_line(navigation.rows, Art.item_icon(recipe[0]), recipe[0], "%d / %d" % [held, recipe[1]])
-	navigation.coin_line(navigation.rows, "Brewing fee", recipe[2])
+	var rarity: int = Items.DEFINITIONS[item].rarity
+	var tone: Color = UiSkin.RARITY[rarity]
+	var detail := navigation.inspector(item, Art.item_icon(item), false, 0.40, 58, true, tone)
+	navigation.inspect_line(detail, ui.game.content.rarities[rarity], tone)
+	navigation.inspect_line(detail, ui.bag.item_description(item), UiSkin.TEXT)
+	var actions := navigation.detail_action_row
+	navigation.value_line(actions, Art.item_icon(recipe[0]), recipe[0], "%d / %d" % [held, recipe[1]])
+	navigation.coin_line(actions, "Brewing fee", recipe[2])
+	var problem := brewing_problem(ui.game.slot, item, recipe)
+	if not problem.is_empty():
+		navigation.inspect_line(detail, problem, UiSkin.BAD)
+	navigation.button_on(actions, "Brew ×1", brew.bind(item), problem.is_empty(), true)
+
+func brewing_problem(snapshot: Dictionary, item: String, recipe: Array) -> String:
+	var held: int = snapshot.items.get(recipe[0], 0)
 	if held < recipe[1]:
-		navigation.info("Missing %d %s." % [recipe[1] - held, recipe[0]])
-	if ui.game.slot.bronze < recipe[2]:
-		navigation.coin_line(navigation.rows, "Still needed", recipe[2] - ui.game.slot.bronze)
-	navigation.option("Back", recipes)
-	navigation.button_on(navigation.footer, "Brew ×1", brew.bind(item), held >= recipe[1] and ui.game.slot.bronze >= recipe[2], true)
+		return "Missing %d %s." % [recipe[1] - held, recipe[0]]
+	if snapshot.bronze < recipe[2]:
+		return "Insufficient funds."
+	if snapshot.items.get(item, 0) >= MarketRules.MAX_MONEY:
+		return "No room for more of this item."
+	return ""
 
 func open_gear_browser(context: String) -> void:
 	gear_context = context
@@ -199,8 +231,7 @@ func gear_browser() -> void:
 		ui.wearable_picker.open(ui, "", gear_selection, service, true)
 		return
 	var equipment: Array = ui.bag.owned_gear()
-	var width := 885
-	navigation.open_panel(gear_context + " equipment", width, 454)
+	navigation.open_panel(gear_context + " equipment")
 	if equipment.is_empty():
 		navigation.info("You have no equipment in your pack.")
 	else:
@@ -216,6 +247,8 @@ func gear_browser() -> void:
 	elif gear_context == "Dismantle":
 		origin = open_gear_browser.bind("Upgrade")
 	navigation.option("Back", origin)
+	if gear_context == "Enchant":
+		navigation.add_wallet()
 
 func panel_money(caption: String, amount: int) -> void:
 	navigation.coin_line(navigation.top_row(), caption, amount)
@@ -236,9 +269,6 @@ func gear_operation(id: String, operation: String, in_profile: bool = false) -> 
 			continue
 		match operation:
 			"Collect":
-				if next.gear.size() >= MarketRules.GEAR_CAPACITY:
-					navigation.message_in_panel("Gear inventory is full.")
-					return
 				list.erase(gear)
 				next.gear.append(gear)
 			"Equip":
@@ -278,45 +308,83 @@ func gear_operation(id: String, operation: String, in_profile: bool = false) -> 
 		return
 
 func craft_weapon_quote() -> void:
-	navigation.open_panel("Craft Weapon", 560, 335)
-	var held: int = ui.game.slot.items.get("Slime Gel", 0)
-	var has_space: bool = ui.game.slot.gear.size() < MarketRules.GEAR_CAPACITY
-	navigation.value_line(navigation.rows, Art.item_icon("Slime Gel"), "Slime Gel", "%d / 4" % held)
-	navigation.coin_line(navigation.rows, "Crafting fee", Economy.CRAFT_WEAPON)
-	navigation.coin_line(navigation.rows, "Wallet", ui.game.slot.bronze)
-	if not has_space:
-		navigation.info("Gear inventory is full.")
+	navigation.open_panel("Craft Weapon")
 	navigation.option("Back", service)
-	navigation.button_on(navigation.footer, "Craft weapon", craft, has_space and held >= 4 and ui.game.slot.bronze >= Economy.CRAFT_WEAPON, true)
+	navigation.add_wallet()
+	var snapshot: Dictionary = ui.game.slot
+	var weapon := {"slot": "Weapon", "class": snapshot["class"], "rarity": 0, "upgrade": 0}
+	var title: String = ui.gear_display_name(weapon)
+	var icon := Art.gear_art(weapon)
+	var rarity: String = ui.rarity_name(weapon)
+	var tone: Color = UiSkin.RARITY[weapon.rarity]
+	var deck := navigation.grid(true)
+	deck.cell_size = RECIPE_TILE_SIZE
+	navigation.tile(deck, title, icon, rarity, craft_weapon_quote, true, tone, true, false, Economy.CRAFT_WEAPON)
+	var detail := navigation.inspector(title, icon, false, 0.40, 58, true, tone)
+	navigation.inspect_line(detail, rarity, tone)
+	navigation.inspect_line(detail, "%s required · Level 1" % weapon["class"])
+	var held: int = snapshot.items.get(WEAPON_MATERIAL, 0)
+	var actions := navigation.detail_action_row
+	navigation.value_line(actions, Art.item_icon(WEAPON_MATERIAL), WEAPON_MATERIAL, "%d / %d" % [held, WEAPON_MATERIAL_COUNT])
+	navigation.coin_line(actions, "Crafting fee", Economy.CRAFT_WEAPON)
+	var problem := craft_weapon_problem(snapshot)
+	if not problem.is_empty():
+		navigation.inspect_line(detail, problem, UiSkin.BAD)
+	navigation.button_on(actions, "Craft weapon", craft, problem.is_empty(), true)
+
+func craft_weapon_problem(snapshot: Dictionary) -> String:
+	if Equipment.owned(snapshot, "Weapon").size() >= Equipment.CAPACITY:
+		return "Weapon inventory is full."
+	var held: int = snapshot.items.get(WEAPON_MATERIAL, 0)
+	if held < WEAPON_MATERIAL_COUNT:
+		return "Missing %d %s." % [WEAPON_MATERIAL_COUNT - held, WEAPON_MATERIAL]
+	if snapshot.bronze < Economy.CRAFT_WEAPON:
+		return "Insufficient funds."
+	return ""
 
 func craft() -> void:
-	var next: Dictionary = ui.game.slot.duplicate(true)
-	if next.gear.size() >= MarketRules.GEAR_CAPACITY or next.items.get("Slime Gel", 0) < 4 or not Rules.spend(next, Economy.CRAFT_WEAPON):
-		navigation.message_in_panel("Check pack space, funds and Slime Gel.")
+	if ui.game.world != "Interior" or ui.game.building != 2 or not ui.game.slot.raid.is_empty():
 		return
-	Rules.add(next.items, "Slime Gel", -4)
+	var next: Dictionary = ui.game.slot.duplicate(true)
+	var problem := craft_weapon_problem(next)
+	if not problem.is_empty():
+		navigation.message_in_panel(problem)
+		return
+	Rules.spend(next, Economy.CRAFT_WEAPON)
+	Rules.add(next.items, WEAPON_MATERIAL, -WEAPON_MATERIAL_COUNT)
 	var gear := MarketRules.roll_gear(ui.game.rng, 1, 0, next["class"], "crafted-%d" % next.revision)
 	gear.slot = "Weapon"
-	MarketRules.award_gear(next, gear)
+	if not MarketRules.award_gear(next, gear):
+		navigation.message_in_panel("The weapon could not be added to your pack.")
+		return
 	if ui.game.commit(next):
-		service()
+		craft_weapon_quote()
 		navigation.message_in_panel("Weapon crafted.")
+	else:
+		navigation.message_in_panel(ui.game.message)
 
 func brew(item: String) -> void:
+	if ui.game.world != "Interior" or ui.game.building != 3 or not ui.game.slot.raid.is_empty():
+		return
 	var next: Dictionary = ui.game.slot.duplicate(true)
 	var recipe: Array = Items.RECIPES[item]
-	if next.items.get(recipe[0], 0) < recipe[1] or not Rules.spend(next, recipe[2]):
-		navigation.message_in_panel("Check ingredients and wallet.")
+	var problem := brewing_problem(next, item, recipe)
+	if not problem.is_empty():
+		navigation.message_in_panel(problem)
 		return
+	Rules.spend(next, recipe[2])
 	Rules.add(next.items, recipe[0], -recipe[1])
 	Rules.add(next.items, item, 1)
 	if ui.game.commit(next):
 		recipes()
 		navigation.message_in_panel(item + " crafted.")
+	else:
+		navigation.message_in_panel(ui.game.message)
 
 func contracts() -> void:
-	navigation.open_panel("Adventurer Recruitment", 898, 506)
-	contract_header(false)
+	navigation.open_panel("Adventurer Recruitment")
+	navigation.option("Back", leave_contracts)
+	navigation.add_wallet()
 	var filters := ["All"] + Art.CLASSES
 	navigation.guild_filters(filters, contract_filter, switch_contract_filter, ui.CLASS_ICONS)
 	var deck := navigation.grid()
@@ -333,17 +401,7 @@ func contracts() -> void:
 		navigation.tile(deck, id, companion_portrait_key(id, job), job + " · " + state, open_contract.bind(id, false),
 			true, UiSkin.GOOD if hired else UiSkin.LINE, hired, true)
 	panel_money("Contract cost", Economy.RECRUIT)
-	navigation.option("Back", leave_contracts)
 	navigation.restore_scroll(navigation.scroll, contract_scroll)
-
-func contract_header(show_party: bool) -> void:
-	var header := navigation.top_row()
-	navigation.button_on(header, "Recruitment", contracts, true, not show_party)
-	navigation.button_on(header, "Expedition", ui.expedition.open_party, true, show_party)
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header.add_child(spacer)
-	header.add_child(navigation.currency_row(ui.game.slot.bronze))
 
 func switch_contract_filter(filter: String) -> void:
 	if filter == contract_filter:
@@ -371,7 +429,7 @@ func contract_details(id: String, from_party: bool) -> void:
 	var entry: Dictionary = ui.game.combat.contract(ui.game.slot, id)
 	var hired := not entry.is_empty()
 	var job: String = entry["class"] if hired else recruit_catalog[id]
-	navigation.open_panel(id, 794, 478)
+	navigation.open_panel(id)
 	var return_to: Callable = ui.expedition.party_management if from_party else contracts
 	var layout: Container = HBoxContainer.new() if navigation.panel.size.x >= 590.0 else VBoxContainer.new()
 	layout.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -406,13 +464,12 @@ func contract_details(id: String, from_party: bool) -> void:
 			if gear.id in entry.get("equipped", {}).values():
 				navigation.inspect_line(copy, ui.bag.gear_display_name(gear))
 		navigation.button_on(copy, "Manage equipment", companion_equipment.bind(id))
-	var wallet_column := VBoxContainer.new()
-	wallet_column.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	navigation.footer.add_child(wallet_column)
-	navigation.footer.move_child(wallet_column, 0)
 	if not hired:
-		navigation.coin_line(wallet_column, "Hire cost", Economy.RECRUIT)
-	navigation.coin_line(wallet_column, "Wallet", ui.game.slot.bronze)
+		var hire_cost := VBoxContainer.new()
+		hire_cost.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		navigation.footer.add_child(hire_cost)
+		navigation.footer.move_child(hire_cost, 0)
+		navigation.coin_line(hire_cost, "Hire cost", Economy.RECRUIT)
 	var problem := "" if hired else contract_problem(id)
 	if not problem.is_empty():
 		navigation.inspect_line(copy, problem, UiSkin.BAD)
@@ -420,6 +477,7 @@ func contract_details(id: String, from_party: bool) -> void:
 	navigation.button_on(navigation.footer, "End contract" if hired else "Hire",
 		confirm_contract.bind(id, job, hired, from_party), problem.is_empty(), not hired)
 	navigation.option("Back", return_to)
+	navigation.add_wallet()
 
 func contract_problem(id: String) -> String:
 	if not ui.game.combat.contract(ui.game.slot, id).is_empty():
@@ -432,37 +490,21 @@ func companion_equipment(id: String) -> void:
 	var entry: Dictionary = ui.game.combat.contract(ui.game.slot, id)
 	if entry.is_empty():
 		return
-	navigation.open_panel(id + " · Equipment", 850, 484)
+	navigation.open_page(id + " · Equipment", contract_details.bind(id, true))
 	var deck := navigation.grid()
-	for gear in ui.game.slot.gear:
-		var worn: bool = gear.id in entry.get("equipped", {}).values()
-		if not worn and (gear["class"] != entry["class"] or gear.required > ui.game.slot.level or gear.id in ui.game.slot.equipped.values() or MarketRules.companion_equipped(ui.game.slot, gear.id)):
-			continue
-		navigation.tile(deck, ui.bag.gear_display_name(gear), Art.gear_art(gear), "Unequip" if worn else "Equip",
-			toggle_companion_gear.bind(id, gear.id), true, UiSkin.RARITY[gear.rarity], worn)
-	if not deck.get_child_count():
-		navigation.info("No compatible equipment is available in the pack.")
-	navigation.option("Back", contract_details.bind(id, true))
+	for category in Equipment.CATEGORIES:
+		var gear := {}
+		for piece in ui.game.slot.gear:
+			if piece.id == entry.get("equipped", {}).get(category) and piece.slot == category:
+				gear = piece
+				break
+		var empty := gear.is_empty()
+		var art := Art.gear_art({"slot": category, "class": entry["class"]} if empty else gear)
+		navigation.tile(deck, Equipment.category_name(category), art, "" if empty else ui.gear_display_name(gear),
+			browse_companion_gear.bind(id, category), true, UiSkin.LINE if empty else UiSkin.RARITY[gear.rarity])
 
-func toggle_companion_gear(id: String, gear_id: String) -> void:
-	var next: Dictionary = ui.game.slot.duplicate(true)
-	var member: Dictionary = ui.game.combat.contract(next, id)
-	if not next.raid.is_empty() or member.is_empty():
-		return
-	if not member.has("equipped"):
-		member.equipped = {}
-	for gear in next.gear:
-		if gear.id != gear_id:
-			continue
-		if member.equipped.get(gear.slot) == gear_id:
-			member.equipped.erase(gear.slot)
-		elif gear["class"] == member["class"] and gear.required <= next.level and gear_id not in next.equipped.values() and not MarketRules.companion_equipped(next, gear_id):
-			member.equipped[gear.slot] = gear_id
-		else:
-			return
-		if ui.game.commit(next):
-			companion_equipment(id)
-		return
+func browse_companion_gear(id: String, category: String) -> void:
+	ui.wearable_picker.open(ui, category, "", companion_equipment.bind(id), false, id)
 
 func confirm_contract(id: String, job: String, dismiss: bool, from_party: bool) -> void:
 	var copy := "%s will leave the roster and can be hired again." % id if dismiss else "Hire %s for the expedition roster?" % id

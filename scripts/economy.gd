@@ -4,9 +4,7 @@ extends RefCounted
 const STARTING_BRONZE := 225
 const PLAYTEST_GRANT_BRONZE := 1_000 * 100
 const GEAR_PRICES := [165, 425, 1220, 3390, 8650, 18900]
-const GEAR_TIER_STEP := [140, 475, 1240, 2900, 6250, 13000]
 const GEAR_RESALE := [15, 23, 36, 62, 104, 175]
-const RESALE_TIER_STEP := [4, 5, 6, 8, 10, 13]
 const MATERIAL_RESALE := {
 	"Slime Gel": 1, "Goblin Ear": 1, "Venom Sac": 2, "Wolf Fang": 2,
 	"Orc Tusk": 2, "Ogre Bone": 3, "Golem Core": 3, "Ancient Bone": 3, "Cursed Steel": 4,
@@ -21,12 +19,6 @@ const ENCHANT := 95
 
 const REGULAR_COIN_SCALE := 0.28
 const MINION_COIN_SCALE := 0.12
-
-static func gear_price(tier: int, rarity: int) -> int:
-	return GEAR_PRICES[rarity] + GEAR_TIER_STEP[rarity] * (tier - 1)
-
-static func gear_resale(tier: int, rarity: int) -> int:
-	return GEAR_RESALE[rarity] + RESALE_TIER_STEP[rarity] * (tier - 1)
 
 static func material_value(id: String) -> int:
 	return MATERIAL_RESALE.get(id, 1)

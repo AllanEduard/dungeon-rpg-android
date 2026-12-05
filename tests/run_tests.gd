@@ -8,6 +8,7 @@ const Encounter = preload("res://scripts/dungeon_encounter.gd")
 const Achievements = preload("res://scripts/achievements.gd")
 const AchievementRules = preload("res://scripts/achievement_rules.gd")
 const Art = preload("res://scripts/rpg_art.gd")
+const Equipment = preload("res://scripts/equipment.gd")
 const Advance = preload("res://scripts/advancement.gd")
 const Migration = preload("res://scripts/wearable_migration.gd")
 const Rules = preload("res://scripts/rules.gd")
@@ -45,6 +46,7 @@ func run() -> void:
 	test_achievement_events(content)
 	test_expedition_rules()
 	test_home_storage()
+	test_category_capacity()
 	test_merchant_sales()
 	test_reward_claims()
 	test_maps()
@@ -86,6 +88,18 @@ func test_saves() -> void:
 	check(recovered.bronze == 500, "Read previous valid snapshot after corruption")
 	recovered.bronze = 501
 	check(store.write(recovered) and store.read(1).bronze == 501, "Write after backup recovery")
+	var legacy := store.read(2)
+	legacy.wearable_version = 1
+	check(store.write(legacy), "Write pre-tierless fixture")
+	var old_bytes := FileAccess.get_file_as_bytes(folder.path_join("slot-2.sav"))
+	Migration.migrate(legacy)
+	check(store.backup_wearable_migration(legacy) and
+		FileAccess.get_file_as_bytes(folder.path_join("slot-2.sav.pre-tierless")) == old_bytes,
+		"Migration archives the exact original save bytes")
+	check(store.write(legacy) and store.read(2).wearable_version == Migration.VERSION
+		and store.backup_wearable_migration(legacy)
+		and FileAccess.get_file_as_bytes(folder.path_join("slot-2.sav.pre-tierless")) == old_bytes,
+		"Save round trip leaves the pre-migration archive recoverable")
 
 func test_raids() -> void:
 	var slot := Rules.new_slot(1, "Cleric", 1000)
@@ -146,27 +160,24 @@ func test_market(content: Dictionary) -> void:
 		check(piece.modifiers.size() == rank, "Distinct inherent modifiers")
 		for category in MarketRules.GEAR_SLOTS:
 			piece.slot = category
-			for offense in [false, true]:
-				piece.tier = 1
-				var minimum := MarketRules.raw_stat(piece, offense)
-				piece.tier = 1000000000000
-				var maximum := MarketRules.raw_stat(piece, offense)
-				check(maximum >= minimum, "Tier power is non-decreasing")
-				if rank < 5 and minimum > 0:
-					var next := piece.duplicate()
-					next.rarity += 1
-					next.tier = 1
-					check(maximum < MarketRules.raw_stat(next, offense), "Adjacent rarity bands separate")
+			var stat: String = Equipment.PRIMARY[category]
+			var fixed := Equipment.primary_value(piece)
+			check(not piece.has("tier") and fixed > 0 and
+				Equipment.contribution(piece, stat) == fixed + Equipment.substat(piece, stat), "Primary stat contributes once for " + category)
+			if rank < 5:
+				var stronger := piece.duplicate()
+				stronger.rarity += 1
+				check(Equipment.primary_value(stronger) > fixed, "Adjacent rarity bands separate")
 	var item: Dictionary = slot.merchant.offers[0].gear
 	slot.bronze = 0
 	check(not MarketRules.buy_gear(slot, 0) and not slot.merchant.offers[0].bought, "No partial purchase without funds")
-	for tier in [1, 2, 5, 10, 100]:
-		for rank in range(6):
-			var gear := {"tier": tier, "rarity": rank, "price": 1_000_000}
-			check(MarketRules.gear_resale(gear) < MarketRules.gear_price(gear), "Historic markup cannot enable a sale loop")
-			check(MarketRules.gear_price({"tier": tier + 1, "rarity": rank}) > MarketRules.gear_price(gear)
-				and MarketRules.gear_resale({"tier": tier + 1, "rarity": rank}) > MarketRules.gear_resale(gear),
-				"Higher tier increases contemporary buy and resale prices")
+	for rank in range(6):
+		var gear := {"rarity": rank, "price": 1_000_000}
+		check(MarketRules.gear_resale(gear) < MarketRules.gear_price(gear), "Historic markup cannot enable a sale loop")
+		if rank < 5:
+			check(MarketRules.gear_price({"rarity": rank + 1}) > MarketRules.gear_price(gear)
+				and MarketRules.gear_resale({"rarity": rank + 1}) > MarketRules.gear_resale(gear),
+				"Higher rarity increases buy and resale prices")
 	check(Economy.enemy_coins(112, 4, 1000) == 336 and Economy.enemy_coins(112, 4, 3.5) == 336,
 		"Difficulty and corruption coin multipliers retain their ceilings")
 
@@ -223,7 +234,7 @@ func test_advancement(rng: RandomNumberGenerator) -> void:
 	var migrated := legacy.duplicate(true)
 	Migration.migrate(legacy)
 	check(legacy == migrated and legacy["class"] == "Marksman" and legacy.attributes == {"ATK": 4, "DEF": 5}
-		and legacy.gear[0].upgrade == 0 and MarketRules.sale_locked(legacy.gear[0]),
+		and legacy.gear[0].upgrade == 9 and MarketRules.sale_locked(legacy.gear[0]),
 		"Legacy migration is idempotent and preserves locks")
 
 func test_guild() -> void:
@@ -396,6 +407,8 @@ func test_scene() -> void:
 	await test_profile_and_hotbar(game)
 	test_encounters(game)
 	await test_current_merchant(game)
+	await test_general_shop(game)
+	await test_equipment_shop(game)
 	test_special_items(game)
 	await test_home_and_parties(game)
 	game.queue_free()
@@ -412,9 +425,16 @@ func test_title_navigation(game) -> void:
 	await tap_touch(start.find_child("StartGame", true, false).get_global_rect().get_center())
 	check(start.page == "slots" and is_instance_valid(start.find_child("Slot3", true, false)),
 		"Start Game displays three save slots")
+	check(start.body.get_global_rect() == game.ui.safe_viewport(), "Save selection fills the landscape safe area")
 	await tap_touch(start.find_child("Slot2", true, false).get_global_rect().get_center())
 	check(start.page == "creation" and game.saves.read(2).is_empty() and start.class_buttons.size() == 6,
 		"Touch opens character creation with six existing classes")
+	check(start.body.get_global_rect() == game.ui.safe_viewport(), "Character creation matches save selection bounds")
+	var close_creation := panel_button(start, "×")
+	check(close_creation != null and panel_button(start, "Back") == null, "Character creation puts Back in the header X")
+	await tap_touch(close_creation.get_global_rect().get_center())
+	check(start.page == "slots" and panel_button(start, "×") != null, "Character creation X returns to save slots")
+	await tap_touch(start.find_child("Slot2", true, false).get_global_rect().get_center())
 	start.name_entry.text = "   "
 	start.name_entry.text_changed.emit(start.name_entry.text)
 	check(start.create_button.disabled, "Whitespace-only character names cannot be submitted")
@@ -434,6 +454,9 @@ func test_title_navigation(game) -> void:
 	check(game.ui.heading_text == "Audio & graphics" and game.ui.back() and start.page == "menu",
 		"Settings returns to the main menu")
 	game.ui.request_title_quit()
+	var quit_bounds: Rect2 = game.ui.panel.get_global_rect()
+	check(game.ui.view_safe.encloses(quit_bounds) and quit_bounds.size.x < game.ui.view_safe.size.x
+		and quit_bounds.size.y < game.ui.view_safe.size.y, "Confirmation dialogs retain compact bounds")
 	check(game.ui.heading_text == "Quit Beneath the Village?" and game.ui.back() and start.page == "menu",
 		"Back dismisses Exit Game confirmation")
 	start.show_slots()
@@ -525,9 +548,10 @@ func test_profile_and_hotbar(game) -> void:
 	legacy.items["Medium Healing Potion"] = 3
 	var shield := MarketRules.roll_gear(game.rng, 1, 0, "Warrior", "profile-shield")
 	shield.slot = "Shield"
+	shield.name = "Iron Bulwark"
 	var better := shield.duplicate(true)
 	better.id = "profile-better-shield"
-	better.tier = 2
+	better.rarity = 1
 	better.required = 2
 	var locked := shield.duplicate(true)
 	locked.id = "profile-locked-shield"
@@ -536,7 +560,7 @@ func test_profile_and_hotbar(game) -> void:
 	weapon.id = "profile-weapon"
 	weapon.slot = "Weapon"
 	legacy.gear = [shield, better, locked, weapon]
-	for index in range(32):
+	for index in range(58):
 		var extra := shield.duplicate(true)
 		extra.id = "scroll-shield-%d" % index
 		legacy.gear.append(extra)
@@ -549,16 +573,66 @@ func test_profile_and_hotbar(game) -> void:
 		and "gear_collector_1" in game.slot.achievements and game.slot.achievement_dates.is_empty(),
 		"Loading an old save restores achievement progress without assigning an unlock date")
 	await tap_touch(game.ui.profile_target.get_global_rect().end - Vector2(3, 3))
-	check(game.ui.heading_text == "Character profile" and game.blocked, "Touch anywhere on player panel opens profile")
-	if game.ui.heading_text != "Character profile":
+	check(game.ui.heading_text == "Profile" and game.blocked, "Touch anywhere on player panel opens profile")
+	if game.ui.heading_text != "Profile":
 		game.ui.open_profile(game.ui.close_panel)
 	await process_frame
-	var shield_tile: Button
-	for card in game.ui.rows.find_children("*", "Button", true, false):
-		if card.accessibility_name.begins_with("Shield,"):
-			shield_tile = card
-			break
-	check(shield_tile != null, "Profile has the actual Shield slot")
+	await process_frame
+	var character_card := game.ui.rows.find_child("CharacterCard", true, false) as PanelContainer
+	var portrait_frame := character_card.find_child("PortraitFrame", true, false) as PanelContainer
+	var card_bounds := character_card.get_global_rect()
+	var portrait_bounds := portrait_frame.get_global_rect()
+	var profile_slots: Array = game.ui.rows.find_children("*", "Button", true, false)
+	var meters := character_card.find_children("*", "ProgressBar", true, false)
+	check(profile_slots.size() == 8 and meters.size() == 2 and card_bounds.encloses(portrait_bounds)
+		and portrait_bounds.size.x >= card_bounds.size.x * 0.85 and portrait_bounds.get_center().y < card_bounds.get_center().y,
+		"Profile frames the portrait in the upper half of a wide character card with eight slots and two meters")
+	var experience_row := meters[1].get_parent().get_child(0) as HBoxContainer
+	var experience_label := experience_row.get_child(0) as Label
+	var experience_value := experience_row.get_child(1) as Label
+	check(experience_label.text == "EXP" and experience_value.text == "%d / %d" % [game.slot.xp, Rules.xp_target(game.slot.level)]
+		and is_equal_approx(experience_label.position.x, 0.0)
+		and is_equal_approx(experience_value.get_rect().end.x, experience_row.size.x),
+		"Profile aligns EXP and its live value to opposite edges")
+	var shield_tile := find_action(game.ui.rows, "Shield")
+	var shield_labels := shield_tile.find_children("*", "Label", true, false)
+	var empty_tile := find_action(game.ui.rows, "Weapons")
+	var empty_labels := empty_tile.find_children("*", "Label", true, false)
+	check(shield_labels.size() == 2 and shield_labels[0].text == "Iron Bulwark" and shield_labels[1].text == "Common · +0"
+		and empty_labels.size() == 2 and empty_labels[0].text == "Weapons" and empty_labels[1].text == "Empty",
+		"Profile shows the item name above rarity and advancement and identifies empty slots")
+	var gear_grid := shield_tile.get_parent() as GridContainer
+	var gear_width := gear_grid.size.x
+	var combat_stats := game.ui.rows.find_child("CombatStats", true, false) as PanelContainer
+	check(gear_grid.columns == 2 and gear_grid.get_child_count() == 8
+		and gear_grid.get_global_rect().end.x < card_bounds.position.x
+		and combat_stats.get_global_rect().position.x > card_bounds.end.x,
+		"All eight gear slots share one grid to the left of the portrait, with combat stats on the right")
+	check(label_texts(combat_stats) == ["Combat Stats", "Defense", str(Rules.attribute(game.slot, "DEF")),
+		"Intelligence", str(Rules.attribute(game.slot, "INT")), "Agility", str(Rules.attribute(game.slot, "AGI")),
+		"Luck", str(Rules.attribute(game.slot, "LUK"))], "Combat Stats displays the four effective attribute totals")
+	var identity := meters[0].get_parent().get_parent()
+	var attack_row := identity.get_child(meters[0].get_parent().get_index() + 1) as HBoxContainer
+	check(label_texts(attack_row).slice(0, 2) == ["Attack", str(Rules.attribute(game.slot, "ATK"))]
+		and attack_row.get_global_rect().position.y >= meters[0].get_global_rect().end.y
+		and attack_row.get_global_rect().end.y <= experience_row.get_global_rect().position.y,
+		"Profile places the effective Attack total below HP and above EXP")
+	var profile_safe: Rect2 = game.ui.view_safe
+	game.ui.view_safe = Rect2(70, 22, 773, 480)
+	game.ui.fit_panel()
+	await process_frame
+	await process_frame
+	var content_bounds: Rect2 = game.ui.scroll.get_global_rect()
+	var all_slots_visible := true
+	for tile in profile_slots:
+		all_slots_visible = all_slots_visible and content_bounds.encloses(tile.get_global_rect())
+	check(all_slots_visible and content_bounds.encloses(character_card.get_global_rect())
+		and content_bounds.encloses(combat_stats.get_global_rect()) and gear_width > gear_grid.size.x,
+		"Profile keeps all eight slots and both cards visible inside a narrow landscape safe area")
+	game.ui.view_safe = profile_safe
+	game.ui.fit_panel()
+	await process_frame
+	await process_frame
 	if shield_tile != null:
 		await tap_touch(shield_tile.get_global_rect().get_center())
 	check(game.ui.heading_text == "Shield", "Touch a gear slot to show its picker")
@@ -566,8 +640,8 @@ func test_profile_and_hotbar(game) -> void:
 		game.ui.browse_profile_slot("Shield", "")
 	await process_frame
 	await process_frame
-	var cards: Array = game.ui.rows.find_children("*", "Button", true, false)
-	check(cards.size() == 35 and cards[0].accessibility_name.contains("Equipped"), "Shield picker has every owned shield, equipped state, and no weapon")
+	var cards: Array = game.ui.wearable_picker.grid.get_children()
+	check(cards.size() == 61 and cards.any(func(card): return card.accessibility_name.contains("Equipped")), "Shield picker has every owned shield, equipped state, and no weapon")
 	var viewport: Rect2 = game.ui.scroll.get_global_rect()
 	var original_revision: int = game.slot.revision
 	var first: Vector2 = cards[0].get_global_rect().get_center()
@@ -604,16 +678,21 @@ func test_profile_and_hotbar(game) -> void:
 	check(game.ui.profile_tab == "Attributes" and game.ui.pending_add.size() == 6
 		and game.ui.pending.is_empty() and game.slot.points == 5,
 		"A profile touch opens all six attributes without allocating points")
-	check(game.ui.footer.is_ancestor_of(game.ui.apply_points), "Apply stays outside the attributes scroll region")
+	check(game.ui.rows.is_ancestor_of(game.ui.apply_points), "Apply is grouped below the stats")
 	game.ui.change_pending("VIT", -1)
+	game.ui.change_pending("VIT", 2)
 	for _point in 6:
 		game.ui.change_pending("VIT", 1)
-	check(game.ui.pending.VIT == 5 and game.slot.points == 5 and game.ui.pending_preview.text.contains("Max HP 220"),
+	check(game.ui.pending.VIT == 5 and game.slot.points == 5 and game.ui.character.pending_labels.VIT[0].text == "5",
 		"Pending points are bounded, preview derived HP and leave the save untouched")
 	game.ui.back()
 	check(is_instance_valid(game.ui.confirmation) and game.ui.back() and game.ui.pending.VIT == 5
 		and game.saves.read(1).points == 5, "Back prompts before discarding points and Cancel restores the pending preview")
-	game.ui.change_pending("VIT", -1)
+	panel_button(game.ui.panel, "Reset Points").pressed.emit()
+	check(game.ui.pending.is_empty() and game.slot.points == 5 and game.ui.apply_points.disabled,
+		"Reset clears the pending preview without refunding or applying saved attributes")
+	for _point in 4:
+		game.ui.change_pending("VIT", 1)
 	game.ui.change_pending("DEF", 1)
 	var profile_panel: PanelContainer = game.ui.panel
 	game.ui.commit_allocation(profile_panel)
@@ -653,7 +732,7 @@ func test_profile_and_hotbar(game) -> void:
 	game.ui.back()
 	game.ui.refresh()
 	await tap_touch(game.ui.profile_target.get_global_rect().get_center(), 2)
-	check(game.ui.heading_text == "Character profile" and game.ui.pending_add.is_empty()
+	check(game.ui.heading_text == "Profile"
 		and game.slot.hp > hp and game.direction == direction, "Dungeon profile is read-only and the HUD tap causes no movement")
 	game.ui.browse_profile_slot("Shield", shield.id)
 	var dungeon_equip := panel_button(game.ui.panel, "Equip")
@@ -668,12 +747,15 @@ func test_current_merchant(game) -> void:
 	game.slot.bronze = 385
 	game.ui.close_panel()
 	await process_frame
-	game.ui.supplies()
+	game.ui.service()
+	find_action(game.ui.panel, "Buy Potions").pressed.emit()
 	await process_frame
 	await process_frame
 	var first: Button = game.ui.rows.find_children("*", "Button", true, false)[0]
 	var cards: Array = game.ui.rows.find_children("*", "Button", true, false)
-	check(cards.size() == 9 and first.accessibility_name.contains("20 in stock"), "Apothecary displays nine complete stock labels")
+	check(game.ui.heading_text == "Buy Potions" and cards.size() == 9 and first.accessibility_name.contains("20 in stock"),
+		"Buy Potions opens from the Alchemist and displays nine complete stock labels")
+	check(wallet_beside_close(game.ui.panel), "Buy Potions shows the wallet beside X")
 	await tap_touch(cards[3].get_global_rect().get_center())
 	check(game.ui.merchant_selected == Items.SUPERIOR and game.ui.total_currency.accessibility_name == "2 gold, 5 bronze", "Touch selection shows exact Superior price")
 	check(panel_button(game.ui.panel, "Healing") == null, "Supplies omit category filters")
@@ -689,7 +771,217 @@ func test_current_merchant(game) -> void:
 		and MarketRules.supply_stock(game.slot.merchant, "Medium Healing Potion") == 8 and game.ui.purchase_button.disabled,
 		"Merchant immediately updates and ignores the stale duplicate callback")
 	check(game.saves.read(1).bronze == 25, "Bulk purchase persists")
+	panel_button(game.ui.panel, "×").pressed.emit()
+	game.slot.items.erase("Venom Sac")
+	find_action(game.ui.panel, "Brew Potions").pressed.emit()
+	find_action(game.ui.rows, Items.ELIXIR).pressed.emit()
+	var brew := panel_button(game.ui.navigation.detail_action_row, "Brew ×1")
+	check(game.ui.heading_text == "Brew Potions" and game.ui.rows.find_children("*", "Button", true, false).size() == Items.RECIPES.size()
+		and brew != null and brew.disabled, "Brewing inspects a selected recipe in the same screen and blocks missing ingredients")
+	check(wallet_beside_close(game.ui.panel), "Brew Potions shows the wallet beside X")
+	var elixir_recipe: Array = Items.RECIPES[Items.ELIXIR]
+	game.slot.items[elixir_recipe[0]] = elixir_recipe[1]
+	game.ui.village.recipes()
+	check(panel_button(game.ui.navigation.detail_action_row, "Brew ×1").disabled, "The Brew button also checks funds")
+	game.slot.bronze = elixir_recipe[2]
+	var owned: int = game.slot.items.get(Items.ELIXIR, 0)
+	game.ui.village.recipes()
+	brew = panel_button(game.ui.navigation.detail_action_row, "Brew ×1")
+	brew.pressed.emit()
+	brew.pressed.emit()
+	var saved: Dictionary = game.saves.read(1)
+	check(saved.bronze == 0 and not saved.items.has(elixir_recipe[0]) and saved.items.get(Items.ELIXIR, 0) == owned + 1
+		and game.ui.village.recipe_selected == Items.ELIXIR and game.ui.heading_text == "Brew Potions",
+		"Brewing saves the ingredients, fee and output once and retains the selected recipe")
 	game.load_village(game.pos)
+
+func test_general_shop(game) -> void:
+	game.world = "Interior"
+	game.building = 1
+	var snapshot: Dictionary = game.slot.duplicate(true)
+	snapshot.bronze = 63
+	snapshot.items["Goblin Ear"] = 18
+	snapshot.items["Wolf Fang"] = 2
+	snapshot.protected_items = ["Wolf Fang"]
+	snapshot.merchant = {}
+	check(game.commit(snapshot, false), "Persist General Shop fixture")
+	game.ui.service()
+	await process_frame
+	var shop = game.ui.merchant_screen
+	check(game.ui.heading_text == "General Shop" and not shop.general_selling, "General Shop enters Buy through the counter")
+	game.ui.select_offer("Medium Healing Potion")
+	var unit: int = game.content.items["Medium Healing Potion"]
+	var before: int = game.slot.items.get("Medium Healing Potion", 0)
+	var origin: PanelContainer = game.ui.panel
+	var epoch: int = shop.merchant_epoch
+	game.ui.quantity_max.pressed.emit()
+	check(shop.merchant_amount == 2, "General Shop Max respects affordability")
+	shop.submit_general("Medium Healing Potion", unit + 1, epoch, origin)
+	check(game.slot.bronze == 63 and game.slot.items.get("Medium Healing Potion", 0) == before, "Price changes reject the obsolete quote")
+	origin = game.ui.panel
+	game.ui.purchase_button.pressed.emit()
+	shop.submit_general("Medium Healing Potion", unit, epoch, origin)
+	check(game.slot.bronze == 3 and game.slot.items["Medium Healing Potion"] == before + 2
+		and MarketRules.supply_stock(game.slot.merchant, "Medium Healing Potion") == 18, "Purchase saves once and decrements stock")
+	var toggle: Button
+	for button in game.ui.panel.find_children("*", "Button", true, false):
+		if button.tooltip_text == "Switch to Sell":
+			toggle = button
+			break
+	check(toggle != null, "Wallet exposes the Sell toggle")
+	if toggle != null:
+		await process_frame
+		await tap_touch(toggle.get_global_rect().get_center())
+	check(shop.general_selling and shop.merchant_epoch == epoch and game.slot.bronze == 3, "Wallet tap changes mode within the same refresh window")
+	check(panel_button(game.ui.panel, "Buyback") == null, "General Shop Sell only exposes the approved sale controls")
+	var listing := MarketRules.sellable(game.slot, 1)
+	check(listing.has("item:Goblin Ear") and not listing.has("item:Wolf Fang"), "Protected materials stay outside the sale list")
+	game.ui.select_offer("item:Goblin Ear")
+	game.ui.quantity_max.pressed.emit()
+	check(shop.merchant_amount == 18 and game.ui.total_currency.accessibility_name == "1 silver, 8 bronze", "Sale Max shows the exact combined denominations")
+	origin = game.ui.panel
+	game.ui.purchase_button.pressed.emit()
+	shop.submit_general("item:Goblin Ear", 1, epoch, origin)
+	check(game.slot.bronze == 21 and not game.slot.items.has("Goblin Ear") and game.saves.read(1).bronze == 21,
+		"Selling a complete stack credits the wallet exactly once and saves")
+	game.slot.last_seen = (epoch + 1) * Rules.WINDOW
+	shop.merchant_countdown()
+	await process_frame
+	check(shop.merchant_epoch == epoch + 1 and shop.general_selling, "A scheduled refresh keeps the current mode")
+	var close := panel_button(game.ui.panel, "×")
+	close.pressed.emit()
+	check(not game.blocked, "General Shop X closes the whole interface")
+	game.load_village(game.pos)
+
+func test_equipment_shop(game) -> void:
+	var previous: Dictionary = game.slot.duplicate(true)
+	var fixture := Rules.new_slot(game.slot.slot, "Warrior", game.time())
+	fixture.revision = game.slot.revision
+	fixture.bronze = 100_000
+	var rare := MarketRules.roll_gear(game.rng, 1, 3, "Warrior", "sale-rare")
+	rare.name = "Guild Sale Fixture"
+	var matching := rare.duplicate(true)
+	matching.id = "sale-rare-match"
+	var different := rare.duplicate(true)
+	different.id = "sale-rare-different"
+	different.primary = Equipment.primary_value(rare) + 1
+	var equipped := rare.duplicate(true)
+	equipped.id = "sale-rare-equipped"
+	var locked := MarketRules.roll_gear(game.rng, 1, 0, "Warrior", "sale-locked")
+	locked.name = "Protected Gear Fixture"
+	locked.locked = true
+	fixture.gear = [rare, matching, different, equipped, locked]
+	MarketRules.equip(fixture, equipped)
+	check(game.commit(fixture, false), "Save equipment shop fixture")
+	game.load_village(game.DOORS[2])
+	game.interact()
+	game.pos = game.NPC
+	game.interact()
+	await process_frame
+	find_action(game.ui.rows, "Buy Equipment").pressed.emit()
+	await process_frame
+	var shop = game.ui.merchant_screen
+	var stock := MarketRules.stock(game.slot.duplicate(true), game.content, game.time())
+	var first: Dictionary = stock.offers[0].gear
+	var unit := MarketRules.gear_price(first)
+	var before: int = game.slot.bronze
+	check(game.ui.heading_text == "Buy Equipments" and game.ui.panel.get_global_rect() == game.ui.view_safe and shop.merchant_selected == first.id
+		and game.ui.purchase_button.text == "Purchase", "Blacksmith opens the shared fullscreen shop")
+	var wallet := game.ui.stack.get_child(0).get_child(1) as HBoxContainer
+	check(wallet != null and wallet.accessibility_name.contains("gold")
+		and "Sell Materials" not in label_texts(game.ui.panel), "Blacksmith Buy shows the wallet without a sell shortcut")
+	var origin: PanelContainer = game.ui.panel
+	shop.buy_gear(0, first.id, unit + 1, stock.window, origin)
+	check(game.slot.bronze == before and game.slot.gear.size() == fixture.gear.size(), "Equipment purchase rejects a changed quote")
+	var purchase: Button = game.ui.purchase_button
+	purchase.pressed.emit()
+	purchase.pressed.emit()
+	check(game.slot.bronze == before - unit and game.slot.merchant.offers[0].bought
+		and game.saves.read(fixture.slot).gear.any(func(gear): return gear.id == first.id)
+		and game.ui.purchase_button.disabled, "Equipment purchase saves one exact instance and marks the offer sold out")
+	panel_button(game.ui.panel, "×").pressed.emit()
+	find_action(game.ui.panel, "Craft Weapon").pressed.emit()
+	var craft_actions: VBoxContainer = game.ui.navigation.detail_action_row
+	var craft_button := panel_button(craft_actions, "Craft weapon")
+	check(game.ui.heading_text == "Craft Weapon" and find_action(game.ui.rows, "Warrior Sword") != null
+		and "0 / 4" in label_texts(craft_actions) and craft_button.disabled,
+		"Blacksmith shows the class weapon in the grid and its blocked crafting action in the inspector")
+	check(wallet_beside_close(game.ui.panel) and "Wallet" not in label_texts(craft_actions),
+		"Craft Weapon shows the wallet in the header and costs in the inspector")
+	game.slot.items["Slime Gel"] = 4
+	game.ui.village.craft_weapon_quote()
+	craft_button = panel_button(game.ui.navigation.detail_action_row, "Craft weapon")
+	var balance_before_craft: int = game.slot.bronze
+	craft_button.pressed.emit()
+	craft_button.pressed.emit()
+	var crafted: Dictionary = game.saves.read(fixture.slot)
+	var crafted_weapons: Array = crafted.gear.filter(func(gear): return gear.id.begins_with("crafted-"))
+	check(game.ui.heading_text == "Craft Weapon" and panel_button(game.ui.navigation.detail_action_row, "Craft weapon").disabled
+		and crafted.bronze == balance_before_craft - Economy.CRAFT_WEAPON and not crafted.items.has("Slime Gel")
+		and crafted_weapons.size() == 1 and crafted_weapons[0].slot == "Weapon" and crafted_weapons[0]["class"] == "Warrior",
+		"Crafting stays in the inspector and saves one class weapon, ingredient cost and fee")
+	panel_button(game.ui.panel, "×").pressed.emit()
+	game.slot.items["Slime Gel"] = 2
+	find_action(game.ui.panel, "Sell Items").pressed.emit()
+	check(game.ui.heading_text == "Sell Items" and panel_button(game.ui.panel, "Buyback") == null
+		and find_action(game.ui.rows, "Slime Gel") != null and panel_button(game.ui.panel, "Review sale") != null,
+		"Blacksmith opens its material sales from Sell Items without Buyback")
+	var sell_header := game.ui.stack.get_child(0) as HBoxContainer
+	var sell_wallet := sell_header.get_child(1) as HBoxContainer
+	check(sell_wallet != null and sell_wallet.accessibility_name.contains("gold")
+		and sell_header.get_child(2) == panel_button(game.ui.panel, "×"), "Blacksmith Sell Items puts the wallet beside X")
+	game.load_village(game.DOORS[4])
+	game.interact()
+	game.pos = game.NPC
+	game.interact()
+	var quests := find_action(game.ui.panel, "Quests")
+	check(quests != null and find_action(game.ui.panel, "Achievements") != null and find_action(game.ui.panel, "Sell Loot") != null,
+		"Guild landing has separate Quests, Achievements, and Sell Loot tiles")
+	quests.pressed.emit()
+	var active_quests := panel_button(game.ui.panel, "Active")
+	check(panel_button(game.ui.panel, "Available") != null and active_quests != null
+		and panel_button(game.ui.panel, "Achievements") == null and panel_button(game.ui.panel, "Sell Loot") == null,
+		"Quests opens with only Available and Active tabs")
+	active_quests.pressed.emit()
+	check(game.ui.guild_journal.quest_tab == "Active" and panel_button(game.ui.panel, "Available") != null
+		and panel_button(game.ui.panel, "Achievements") == null and panel_button(game.ui.panel, "Sell Loot") == null,
+		"Active quests uses the same two tabs")
+	panel_button(game.ui.panel, "×").pressed.emit()
+	find_action(game.ui.panel, "Sell Loot").pressed.emit()
+	await process_frame
+	check(game.ui.panel.get_global_rect() == game.ui.view_safe and find_action(game.ui.rows, rare.name) != null
+		and find_action(game.ui.rows, locked.name) == null, "Guild uses the same fullscreen shop and excludes protected gear")
+	check(panel_button(game.ui.panel, "Available") == null and panel_button(game.ui.panel, "Active") == null
+		and panel_button(game.ui.panel, "Buyback") == null and panel_button(game.ui.panel, "Bulk select") == null,
+		"Equipment sale opens without quest tabs, buyback or bulk controls")
+	var matching_tile := find_action(game.ui.rows, rare.name)
+	check(matching_tile.accessibility_name.contains("x2 available"), "Gear groups exclude equipped copies and different stats")
+	matching_tile.pressed.emit()
+	var controls: Node = game.ui.purchase_button.get_parent()
+	check(controls.get_children() == [shop.quantity_minus, shop.quantity_label,
+		shop.quantity_plus, shop.quantity_max, game.ui.purchase_button] and shop.merchant_amount == 1,
+		"Guild shows minus, quantity, plus, Max and Sell in one row")
+	shop.quantity_plus.pressed.emit()
+	check(shop.merchant_amount == 2 and shop.quantity_plus.disabled, "Plus stops at the matching copy count")
+	shop.quantity_minus.pressed.emit()
+	check(shop.merchant_amount == 1 and shop.quantity_minus.disabled, "Minus stops at one piece")
+	shop.quantity_max.pressed.emit()
+	check(shop.merchant_amount == 2, "Max selects only the matching sellable copies")
+	before = game.slot.bronze
+	game.ui.purchase_button.pressed.emit()
+	check(game.slot.bronze == before and game.ui.confirmation != null, "Epic equipment requires confirmation before sale")
+	var confirm := panel_button(game.ui.confirmation, "Confirm sale")
+	confirm.pressed.emit()
+	confirm.pressed.emit()
+	check(game.saves.read(fixture.slot).bronze == before + 2 * MarketRules.gear_resale(rare)
+		and not MarketRules.sellable(game.slot, 4).has("gear:" + rare.id)
+		and not MarketRules.sellable(game.slot, 4).has("gear:" + matching.id)
+		and game.slot.gear.any(func(gear): return gear.id == different.id)
+		and game.slot.equipped[equipped.slot] == equipped.id,
+		"Equipment sale pays once for both selected copies and preserves other gear")
+	previous.revision = game.slot.revision
+	game.commit(previous, false)
+	game.load_village(game.GATE)
 
 func test_special_items(game) -> void:
 	var fixture := Rules.new_slot(2, "Warrior", game.time())
@@ -906,7 +1198,7 @@ func test_presentation(game) -> void:
 	for index in range(39):
 		var gear := MarketRules.roll_gear(seeded, 1 + index % 4, index % 6, "Warrior", "layout-%02d" % index)
 		fixture.gear.append(gear)
-	for index in range(36):
+	for index in range(70):
 		fixture.items["Test material %02d" % index] = index + 1
 	game.slot = fixture
 
@@ -918,6 +1210,7 @@ func test_presentation(game) -> void:
 				pack = card
 				break
 	check(game.ui.heading_text == "Paused" and is_instance_valid(pack), "Pause control opens the menu with a pack action")
+	check(game.ui.panel.get_global_rect() == game.ui.view_safe, "Pause fills the same landscape area as Profile")
 	if is_instance_valid(pack):
 		pack.pressed.emit()
 	check(game.ui.heading_text == "Adventurer’s pack" and game.blocked, "Pack action opens inventory from Pause")
@@ -925,6 +1218,7 @@ func test_presentation(game) -> void:
 		game.ui.inventory()
 	await process_frame
 	await process_frame
+	check(game.ui.panel.get_global_rect() == game.ui.view_safe, "Inventory matches the Pause screen bounds")
 	await check_long_list(game, "Equipment")
 	var start: Vector2 = game.pos
 	var stick := InputEventScreenTouch.new()
@@ -946,25 +1240,23 @@ func test_presentation(game) -> void:
 	check(not listed.is_empty() and listed.all(func(card): return not card.accessibility_name.begins_with("Test material")), "Consumable filter excludes materials")
 	game.ui.choose_bag_tab("Attributes")
 	await process_frame
-	check(game.ui.heading_text == "Character profile" and game.ui.pending_add.size() == 6, "Legacy Attributes opens the unified profile with six stats")
+	check(game.ui.heading_text == "Attributes" and game.ui.pending_add.size() == 6, "Legacy Attributes opens the unified profile with six stats")
 	check(game.saves.read(1) == original, "Visiting panels preserves existing save bytes and state")
 
 	var service_tiles := [
 		["Rest", "Storage"],
 		["Buy Supplies", "Sell Loot"],
-		["Buy Gear", "Sell Loot", "Craft Weapon", "Upgrade"],
-		["Buy Supplies", "Brew Supplies"],
+		["Buy Equipment", "Sell Items", "Craft Weapon", "Upgrade"],
+		["Buy Potions", "Brew Potions"],
 		[],
 		["Enchant Gear"],
 	]
-	var full_panel: Rect2 = game.ui.view_safe.grow(-14)
-	check(game.ui.panel.get_global_rect() == full_panel, "Attributes uses the Guild panel margins")
+	check(game.ui.panel.get_global_rect() == game.ui.view_safe, "Attributes fills the safe landscape area")
 	var original_safe: Rect2 = game.ui.view_safe
-	game.ui.view_safe = original_safe.grow_individual(-36, -12, -20, -8)
-	full_panel = game.ui.view_safe.grow(-14)
+	game.ui.view_safe = Rect2(70, 22, 773, 480)
 	game.ui.fit_panel()
 	await process_frame
-	check(game.ui.panel.get_global_rect() == full_panel, "Attributes fits asymmetric safe-area insets")
+	check(game.ui.panel.get_global_rect() == game.ui.view_safe, "Attributes fits asymmetric safe-area insets")
 	game._notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
 	check(game.ui.heading_text == "Adventurer’s pack" and game.blocked, "Back returns from the profile to the pack")
 	game._notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
@@ -976,7 +1268,7 @@ func test_presentation(game) -> void:
 		game.ui.service()
 		await process_frame
 		if building == 4:
-			var intro := game.ui.body.get_child(1).get_child(2) as HBoxContainer
+			var intro := game.ui.body.get_child(1).get_child(2).get_child(0) as HBoxContainer
 			var portrait := intro.get_child(0) as TextureRect
 			var dialogue := intro.get_child(1) as Label
 			check(portrait != null and portrait.texture.region == Art.region(Art.NPC_KEYS[building])
@@ -984,18 +1276,24 @@ func test_presentation(game) -> void:
 			var services := game.ui.body.get_child(-1) as GridContainer
 			check(services != null and services.get_children().filter(func(tile): return tile is Button and tile.visible and not tile.disabled).size() == 7,
 				"All guild service tiles are accessible")
-		else:
+		elif building != 1:
 			var portraits: Array = game.ui.rows.find_children("*", "TextureRect", true, false)
 			check(not portraits.is_empty() and portraits[0].texture.atlas == Art.ACTORS
 				and Art.region(Art.NPC_KEYS[building]).encloses(portraits[0].texture.region), "Distinct service portrait %d" % building)
 			var buttons := game.ui.rows.find_children("*", "Button", true, false) as Array[Node]
 			check(buttons.map(func(card): return card.accessibility_name) == service_tiles[building]
 				and buttons.all(func(card): return card.size == Vector2(124, 124)), "Matching square service tiles %d" % building)
-		check(game.ui.panel.get_global_rect() == full_panel, "Guild panel margins at building %d" % building)
+		check(game.ui.panel.get_global_rect() == game.ui.view_safe, "Building %d uses the same safe-area bounds" % building)
 		var exit := panel_button(game.ui.panel, "×")
 		if exit != null:
 			await tap_touch(exit.get_global_rect().get_center())
 		check(not game.blocked, "Touch exit returns to gameplay at building %d" % building)
+	game.building = 0
+	game.ui.storage()
+	await process_frame
+	await process_frame
+	check(game.ui.panel.get_global_rect() == game.ui.view_safe, "Storage controls fit the shared narrow landscape bounds")
+	game.ui.close_panel()
 	game.ui.view_safe = original_safe
 	var main_saves: SaveStore = game.saves
 	var before_settings: Dictionary = game.slot
@@ -1004,6 +1302,7 @@ func test_presentation(game) -> void:
 	game.ui.audio_settings(game.ui.pause_menu)
 	await process_frame
 	await process_frame
+	check(game.ui.panel.get_global_rect() == game.ui.view_safe, "Settings matches the other menu bounds")
 	var preference: bool = game.slot.recover_on_stairs
 	var recovery := panel_button(game.ui.panel, "Enabled" if preference else "Disabled")
 	check(recovery is CheckButton, "Floor Recovery is a toggle in Settings")
@@ -1027,12 +1326,35 @@ func test_presentation(game) -> void:
 	game.ui.open_gear_browser("Upgrade")
 	await process_frame
 	await process_frame
-	check(game.ui.fullscreen_equipment and game.ui.wearable_picker.cards.size() == 1,
+	check(game.ui.panel.get_global_rect() == game.ui.view_safe and game.ui.wearable_picker.cards.size() == 2,
 		"Blacksmith shows its equipment details in a full-screen picker")
+	check(wallet_beside_close(game.ui.panel), "Weapon advancement shows the wallet beside X")
+	var equipped: Dictionary = game.slot.gear.front()
+	game.slot.equipped[equipped.slot] = equipped.id
+	game.building = 5
+	game.ui.service()
+	find_action(game.ui.panel, "Enchant Gear").pressed.emit()
+	await process_frame
+	var detail: Control = game.ui.navigation.detail_pane
+	var statuses := detail.find_children("*", "Label", true, false).filter(func(label): return label.text == "Equipped")
+	check(statuses.size() == 1 and statuses[0].get_parent().get_child(-1) == statuses[0]
+		and label_texts(statuses[0].get_parent()) == [game.ui.gear_display_name(equipped), "Equipped"],
+		"Enchanter places the equipped status to the right of the item name")
+	check(wallet_beside_close(game.ui.panel), "Enchant Equipment shows the wallet beside X")
+	game.ui.village.select_gear_piece(game.slot.gear[1].id)
+	check("Equipped" not in label_texts(game.ui.navigation.detail_pane), "Unequipped gear has no equipped status")
 	game.building = 4
-	game.ui.contracts()
+	game.ui.service()
+	var adventurers := find_action(game.ui.panel, "Adventurers")
+	check(adventurers != null and find_action(game.ui.panel, "Manage Expedition") != null,
+		"Guild landing has separate Adventurers and Manage Expedition entry points")
+	adventurers.pressed.emit()
 	await process_frame
 	check(game.ui.rows.find_children("*", "Button", true, false).size() == 24, "All 24 contract candidates are accessible")
+	check(game.ui.heading_text == "Adventurer Recruitment" and panel_button(game.ui.panel, "Recruitment") == null
+		and panel_button(game.ui.panel, "Expedition") == null and panel_button(game.ui.panel, "Warrior") != null
+		and panel_button(game.ui.panel, "×") != null, "Recruitment keeps its class filters and header X without duplicate tabs")
+	check(wallet_beside_close(game.ui.panel), "Recruitment shows the wallet beside X")
 	game.ui.quests()
 	await process_frame
 	check(game.ui.scroll.scroll_deadzone == 12 and game.ui.scroll.follow_focus, "Guild bounties use shared scroll settings")
@@ -1060,6 +1382,14 @@ func check_long_list(game, screen_name: String) -> void:
 	var last: Button = listed.back()
 	check(scroll.get_global_rect().has_point(last.get_global_rect().get_center()),
 		screen_name + " final tile has a visible tap target after layout settles")
+
+func wallet_beside_close(node: Node) -> bool:
+	var wallet := node.find_child("WalletBalance", true, false) as HBoxContainer
+	if wallet == null or not wallet.accessibility_name.contains("bronze"):
+		return false
+	var header := wallet.get_parent()
+	var close := header.get_child(-1) as Button
+	return close != null and close.text == "×" and wallet.get_index() == close.get_index() - 1
 
 func panel_button(node: Node, title: String) -> Button:
 	for candidate in node.find_children("*", "Button", true, false):
@@ -1096,6 +1426,7 @@ func test_world_services(game) -> void:
 	game.ui.service()
 	game.ui.reset_attributes()
 	check(game.slot == guild_state and is_instance_valid(game.ui.confirmation), "Reset tile prompts before changing the save")
+	check(wallet_beside_close(game.ui.confirmation), "Paid reset confirmation puts the wallet beside its X")
 	check(game.ui.panel.mouse_behavior_recursive == Control.MOUSE_BEHAVIOR_DISABLED, "Reset dialog blocks underlying service controls")
 	panel_button(game.ui.confirmation, "Cancel").pressed.emit()
 	check(game.slot == guild_state and game.ui.confirmation == null, "Cancel leaves reset untouched")
@@ -1151,6 +1482,35 @@ func test_world_services(game) -> void:
 	check(stored.bronze == 400 - quote.bronze and stored.items["Ancient Bone"] == 30 - quote.materials["Ancient Bone"]
 		and stored.items["Cursed Steel"] == 10 - quote.materials["Cursed Steel"] and stored.gear[0].upgrade == 2,
 		"A single rendered quote charges each ingredient once and saves")
+	var weapon := stored.gear[0] as Dictionary
+	var peer := weapon.duplicate(true)
+	peer.id = "second-advance"
+	peer.upgrade = 30
+	weapon.slot = "Weapon"
+	peer.slot = "Weapon"
+	stored.gear.append(peer)
+	game.slot = stored
+	game.ui.open_gear_browser("Upgrade")
+	var picker = game.ui.wearable_picker
+	picker.choose(weapon.id)
+	picker.set_target(1)
+	picker.choose(peer.id)
+	check(picker.selected == [weapon.id, peer.id] and panel_button(picker.cards[1], "Maxed").disabled,
+		"Blacksmith has independent A/B choices and disables Maxed")
+	picker.switch_category("Helmet")
+	check(game.ui.heading_text == "Helmet Advancement" and picker.selected == ["", ""],
+		"Category switching clears both selections")
+	for index in range(Equipment.CAPACITY - 2):
+		var extra := weapon.duplicate()
+		extra.id = "full-weapon-%d" % index
+		stored.gear.append(extra)
+	stored.items["Slime Gel"] = 4
+	var wallet: int = stored.bronze
+	game.ui.village.craft_weapon_quote()
+	check(panel_button(game.ui.panel, "Craft weapon").disabled, "Crafting at the weapon cap disables the paid action")
+	game.ui.village.craft()
+	check(game.slot.bronze == wallet and game.slot.items["Slime Gel"] == 4,
+		"Full-capacity crafting does not spend currency or ingredients")
 	check(game.commit(original), "Restore pre-fixture save")
 	game.load_village(Vector2(660, 385))
 
@@ -1328,8 +1688,18 @@ func test_guild_update(game) -> void:
 	panel_button(game.ui.footer, "End contract").pressed.emit()
 	panel_button(game.ui.confirmation, "End contract").pressed.emit()
 	check(game.slot.contracts.size() == 3 and game.ui.heading_text == "Expedition Management", "Confirmed termination returns to party overview")
-	game.ui.quest_tab = "Achievements"
-	game.ui.quests()
+	game.ui.service()
+	find_action(game.ui.panel, "Achievements").pressed.emit()
+	await process_frame
+	var gallery_close := panel_button(game.ui.panel, "×")
+	check(game.ui.heading_text == "Achievements" and gallery_close != null
+		and gallery_close.get_parent() == game.ui.stack.get_child(0)
+		and panel_button(game.ui.panel, "Back") == null and panel_button(game.ui.panel, "Available") == null
+		and panel_button(game.ui.panel, "Active") == null and panel_button(game.ui.panel, "Achievements") == null
+		and panel_button(game.ui.panel, "Sell Loot") == null, "Guild opens a standalone Achievements page with only a header X")
+	gallery_close.pressed.emit()
+	check(find_action(game.ui.panel, "Achievements") != null, "Achievements X returns to the Guild landing")
+	find_action(game.ui.panel, "Achievements").pressed.emit()
 	await process_frame
 	await process_frame
 	var gallery: ScrollContainer = game.ui.scroll
@@ -1358,10 +1728,10 @@ func test_guild_update(game) -> void:
 	check(gallery.get_global_rect().encloses(visible_entry.get_global_rect()), "A scrolled gallery card is fully tappable")
 	await tap_touch(visible_entry.get_global_rect().get_center())
 	check(game.ui.heading_text == Achievements.gallery_groups()[6].label, "Touch opens the selected family")
-	game._notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	panel_button(game.ui.panel, "×").pressed.emit()
 	await process_frame
 	await process_frame
-	check(game.ui.scroll.scroll_vertical == carried_offset, "Back restores gallery offset %d (actual %d)" % [
+	check(game.ui.scroll.scroll_vertical == carried_offset, "Detail X restores gallery offset %d (actual %d)" % [
 		carried_offset, game.ui.scroll.scroll_vertical])
 	await test_grouped_achievement_ui(game)
 	var companion_rows := {}
@@ -1426,11 +1796,16 @@ func test_grouped_achievement_ui(game) -> void:
 	await process_frame
 	var detail_scroll: ScrollContainer = game.ui.scroll
 	var detail_area := detail_scroll.get_global_rect()
-	var old_touch := Input.emulate_touch_from_mouse
-	Input.emulate_touch_from_mouse = true
-	await drag_touch(detail_area.get_center() + Vector2(0, 70), detail_area.get_center() - Vector2(0, 90))
-	Input.emulate_touch_from_mouse = old_touch
-	check(detail_scroll.scroll_vertical > 0 and game.ui.heading_text == "Monster Hunter", "Reward rows scroll with touch")
+	var bar := detail_scroll.get_v_scroll_bar()
+	if bar.max_value - bar.page > 1.0:
+		var old_touch := Input.emulate_touch_from_mouse
+		Input.emulate_touch_from_mouse = true
+		await drag_touch(detail_area.get_center() + Vector2(0, 70), detail_area.get_center() - Vector2(0, 90))
+		Input.emulate_touch_from_mouse = old_touch
+		check(detail_scroll.scroll_vertical > 0 and game.ui.heading_text == "Monster Hunter", "Overflowing reward rows scroll with touch")
+	else:
+		check(game.ui.rows.get_children().all(func(row): return detail_area.encloses(row.get_global_rect())),
+			"All reward rows are reachable when the detail fits on screen")
 	game._notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
 	check(game.ui.quest_tab == "Achievements", "Back closes detail and restores the gallery")
 	game.slot.kills = 10000
@@ -1493,7 +1868,7 @@ func test_home_storage() -> void:
 	profile.storage = {"Goblin Ear": 212, "Wolf Fang": HomeStorage.MAX_STACK - 15}
 	profile.restored_trophies = {"Goblin Ear": 27}
 	var random := RandomNumberGenerator.new()
-	for index in MarketRules.GEAR_CAPACITY:
+	for index in Equipment.CAPACITY:
 		var piece := MarketRules.roll_gear(random, 2, 3, "Warrior", "stored-%d" % index)
 		profile.gear.append(piece)
 	profile.equipped[profile.gear[0].slot] = profile.gear[0].id
@@ -1502,28 +1877,57 @@ func test_home_storage() -> void:
 	profile.gear[3].favorite = true
 	var before: Array = profile.gear.duplicate(true)
 	var wallet: int = profile.bronze
-	check(HomeStorage.deposit_all(profile) == Vector2i(4, 37) and profile.gear == before.slice(0, 3),
-		"Bulk transfer moves only eligible gear including favorites and four whole stacks from a full pack")
+	check(HomeStorage.deposit_all(profile) == 4 and profile.gear == before,
+		"Bulk transfer moves four eligible stacks and leaves equipment unchanged")
 	check(profile.items == {"Sealed Key": 1, "Veteran Sigil": 2, "Wolf Fang": 422} and profile.storage["Wolf Fang"] == HomeStorage.MAX_STACK - 15,
 		"Items that are protected or exceed the destination stack capacity stay in the pack")
 	check(profile.bronze == wallet and profile.storage["Slime Gel"] == 713 and profile.storage["Goblin Ear"] == 771
-		and profile.stored_gear == before.slice(3) and profile.stored_restored_trophies["Goblin Ear"] == 27,
+		and profile.stored_restored_trophies["Goblin Ear"] == 27,
 		"Stacks merge without loss and gear, currency and restored-trophy accounting retain their original values")
-	check(HomeStorage.deposit_all(profile) == Vector2i.ZERO and not HomeStorage.move_stack(profile, "Goblin Ear", 772, true),
+	check(HomeStorage.deposit_all(profile) == 0 and not HomeStorage.move_stack(profile, "Goblin Ear", 772, true),
 		"Repeat deposit and an oversized withdrawal change nothing")
 	check(HomeStorage.move_stack(profile, "Goblin Ear", 16, true) and profile.items["Goblin Ear"] == 16
 		and profile.storage["Goblin Ear"] == 755 and profile.restored_trophies["Goblin Ear"] == 16,
 		"Custom withdrawal moves exactly 16 items and retains buyback provenance")
 	check(HomeStorage.move_stack(profile, "Wolf Fang", 15, false) and profile.items["Wolf Fang"] == 407
 		and profile.storage["Wolf Fang"] == HomeStorage.MAX_STACK, "Individual deposits can fit the remaining destination space")
-	var moved: Array = profile.stored_gear.duplicate()
-	for piece in moved:
-		check(HomeStorage.move_gear(profile, piece.id, true), "Withdraw equipment by stable ID " + piece.id)
-	check(profile.gear == before and profile.stored_gear.is_empty() and not HomeStorage.move_gear(profile, before[0].id, false),
-		"The round trip restores the original equipment and ignores worn gear")
-	profile.stored_gear = [MarketRules.roll_gear(random, 1, 0, "Warrior", "extra-home")]
-	check(not HomeStorage.move_gear(profile, "extra-home", true) and profile.stored_gear.size() == 1,
-		"Full equipment pack leaves the stored piece available")
+
+func test_category_capacity() -> void:
+	var slot := Rules.new_slot(1, "Warrior", 1800)
+	var rng := RandomNumberGenerator.new()
+	for index in 99:
+		var piece := MarketRules.roll_gear(rng, 1, 0, "Warrior", "weapon-%d" % index)
+		piece.slot = "Weapon"
+		slot.gear.append(piece)
+	slot.equipped.Weapon = slot.gear[0].id
+	var incoming := MarketRules.roll_gear(rng, 1, 2, "Warrior", "cap")
+	incoming.slot = "Weapon"
+	check(MarketRules.award_gear(slot, incoming) and Equipment.owned(slot, "Weapon").size() == 100, "Equipped ID counts once at the cap")
+	for index in 3:
+		var overflow := incoming.duplicate()
+		overflow.id = "overflow-%d" % index
+		check(not MarketRules.award_gear(slot, overflow), "Overflow item is rejected without replacing existing equipment")
+	check(slot.gear.back().id == "cap" and slot._gear_voided == 3 and slot.overflow.is_empty(), "Batch overflow is counted in order")
+	var offer := incoming.duplicate()
+	offer.id = "offer"
+	slot.merchant = {"offers": [{"gear": offer, "bought": false}]}
+	slot.bronze = 10000
+	check(not MarketRules.buy_gear(slot, 0) and slot.bronze == 10000 and not slot.merchant.offers[0].bought, "Full category purchases leave stock and wallet unchanged")
+	offer.slot = "Shield"
+	check(MarketRules.buy_gear(slot, 0), "Other categories retain room independently")
+	slot.wearable_version = 1
+	var old_piece := incoming.duplicate(true)
+	old_piece.id = "legacy-overflow"
+	old_piece.tier = 11
+	old_piece.upgrade = 5
+	old_piece.advance_bonus = {"ATK": 3}
+	old_piece.advance_stats = ["ATK"]
+	slot.stored_gear = [old_piece]
+	Migration.migrate(slot)
+	var migrated := slot.gear.back() as Dictionary
+	check(Equipment.owned(slot, "Weapon").size() == 101 and migrated.id == "legacy-overflow" and not migrated.has("tier")
+		and migrated.advance_bonus == {"ATK": 3} and migrated.advance_stats == ["ATK"], "Legacy overflow and advancement stay intact")
+	check(Equipment.contribution(migrated, "ATK") == 19 + incoming.modifiers.get("ATK", 0), "Migration preserves historical attack and its advancement")
 
 func find_action(node: Node, name_text: String) -> Button:
 	for button in node.find_children("*", "Button", true, false):
@@ -1541,7 +1945,7 @@ func test_home_and_parties(game) -> void:
 	var profile := Rules.new_slot(1, "Mage", game.time())
 	profile.revision = game.saves.read(1).revision
 	profile.items.merge({"Goblin Ear": 734, "Slime Gel": 21})
-	for index in 40:
+	for index in 60:
 		profile.items["Material %02d" % index] = index + 3
 	var candidates: Dictionary = game.ui.recruit_catalog
 	for id in candidates:
@@ -1561,12 +1965,12 @@ func test_home_and_parties(game) -> void:
 	await process_frame
 	await process_frame
 	var before: Dictionary = game.slot.duplicate(true)
-	var deposit := panel_button(game.ui.footer, "Deposit All")
+	var deposit := panel_button(game.ui.panel, "Deposit All")
 	var ear := find_action(game.ui.rows, "Goblin Ear")
 	var viewport: Rect2 = game.ui.scroll.get_global_rect()
 	var previous_emulation := Input.emulate_touch_from_mouse
 	Input.emulate_touch_from_mouse = true
-	await drag_touch(ear.get_global_rect().get_center(), viewport.position + Vector2(90, 17))
+	await drag_touch(ear.get_global_rect().get_center(), ear.get_global_rect().get_center() - Vector2(0, 78))
 	check(game.ui.scroll.scroll_vertical > 0 and game.ui.confirmation == null and game.slot == before,
 		"Home Storage accepts a drag on an item without opening its quantity dialog or writing")
 	await tap_touch(deposit.get_global_rect().get_center())

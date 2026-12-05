@@ -22,7 +22,7 @@ func _init(interface) -> void:
 	navigation = interface.navigation
 
 func dungeon_gate() -> void:
-	navigation.open_panel("Dungeon entrance", 800, 455)
+	navigation.open_panel("Dungeon entrance")
 	navigation.illustrated_line(navigation.rows, "rune", "Choose difficulty", "Find the boss on each floor. Corruption grows after 15 active minutes. Leaving the raid early without extracting counts as defeat.")
 	var deck := navigation.grid()
 	for index in ui.game.content.difficulties.size():
@@ -42,7 +42,7 @@ func review_descent() -> void:
 	var raid: Dictionary = ui.game.slot.raid
 	if raid.is_empty() or not raid.cleared or raid.floor >= 4:
 		return
-	navigation.open_panel("Floor %d cleared" % (raid.floor + 1), 605, 350)
+	navigation.open_panel("Floor %d cleared" % (raid.floor + 1))
 	var seconds := floori(raid.total + raid.elapsed)
 	navigation.inspect_line(navigation.rows, "%02d:%02d elapsed · %d deployed parties" % [floori(seconds / 60.0), seconds % 60, raid.groups.size()])
 	navigation.inspect_line(navigation.rows, "Enemies grow stronger on the next floor.")
@@ -54,7 +54,7 @@ func review_descent() -> void:
 		ui.game.change_floor(), true, true)
 
 func confirm_expedition() -> void:
-	navigation.open_panel("Confirm expedition", 760, 487)
+	navigation.open_panel("Confirm expedition")
 	var plan := Expeditions.plan(ui.game.slot)
 	var size := 1 + Expeditions.deployed(plan).size()
 	navigation.inspect_line(navigation.rows, "%s  ·  %d deployed" % [ui.game.content.difficulties[ui.game.slot.difficulty], size], UiSkin.GOLD)
@@ -81,7 +81,7 @@ func set_difficulty(index: int) -> void:
 func show_map(origin: Callable = Callable()) -> void:
 	var raid: Dictionary = ui.game.slot.raid
 	var discovery: String = ui.game.combat.pending_boss_alert
-	navigation.open_panel("Boss chamber discovered" if not discovery.is_empty() else "Dungeon · Floor %d" % (raid.floor + 1), 924, 506)
+	navigation.open_panel("Boss chamber discovered" if not discovery.is_empty() else "Dungeon · Floor %d" % (raid.floor + 1))
 	var top := navigation.top_row()
 	var elapsed := int(raid.total + raid.elapsed)
 	top.add_child(UiSkin.image(Art.icon("hourglass"), 24, 24))
@@ -182,7 +182,7 @@ func living_members(ids: Array) -> int:
 	return ids.filter(func(id): return Expeditions.available(ui.game.slot, id)).size()
 
 func group_orders(id: String, origin: Callable, waypoint: Vector2) -> void:
-	navigation.open_panel("Independent party orders", 674, 420)
+	navigation.open_panel("Independent party orders")
 	var deck := navigation.grid()
 	var icons := ["map", "banner", "shield", "boots", "door", "sword"]
 	for index in Expeditions.COMMANDS.size():
@@ -208,7 +208,7 @@ func open_party(origin: Callable = Callable()) -> void:
 func party_management() -> void:
 	if not expedition_return.is_valid():
 		expedition_return = ui.village.contracts
-	navigation.open_panel("Expedition Management", 934, 506)
+	navigation.open_panel("Expedition Management")
 	var plan := Expeditions.plan(ui.game.slot)
 	var count := Expeditions.deployed(plan).size()
 	var overview := navigation.top_row()
@@ -286,7 +286,7 @@ func edit_party(id: String) -> void:
 	var main := id == Expeditions.MAIN
 	if not main and selected.is_empty():
 		return
-	navigation.open_panel(Expeditions.party_name(ui.game.slot, id), 800, 480)
+	navigation.open_panel(Expeditions.party_name(ui.game.slot, id))
 	var members: Array = ui.game.slot.party_assignments[id]
 	for member in members:
 		var entry: Dictionary = ui.game.combat.contract(ui.game.slot, member)
@@ -370,7 +370,7 @@ func disband_party(id: String) -> void:
 		party_management()
 
 func expedition_roster() -> void:
-	navigation.open_panel("Adventurer Roster", 894, 506)
+	navigation.open_panel("Adventurer Roster")
 	var deploy := Expeditions.plan(ui.game.slot)
 	for id in [Expeditions.MAIN] + ui.game.slot.expedition_parties.keys():
 		var main: bool = id == Expeditions.MAIN
@@ -435,7 +435,7 @@ func assign_adventurer(id: String) -> void:
 	var entry: Dictionary = ui.game.combat.contract(ui.game.slot, id)
 	if entry.is_empty():
 		return
-	navigation.open_panel("Assign " + id, 730, 472)
+	navigation.open_panel("Assign " + id)
 	var deck := navigation.grid()
 	var current := Expeditions.group_for(ui.game.slot, id)
 	navigation.tile(deck, "Reserve", "bed", "", finish_assignment.bind(id, ""), not current.is_empty())

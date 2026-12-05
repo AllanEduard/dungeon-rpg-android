@@ -2,6 +2,15 @@
 
 The four attached specifications were copied into this directory unchanged. This checkpoint targets Godot 4.7.2 stable with the matching Android template and uses the Compatibility renderer. The game runs as a native, offline Android project.
 
+## UI and equipment rework
+
+- Profile, Attributes, Home Storage, equipment comparison, Blacksmith Advancement, and both General Shop modes use the fullscreen layout with the existing sprites and Flavia typeface. Companions use the shared equipment comparison. Attribute changes preview locally until Apply.
+- Equipment is shared across the eight categories. Each category accepts up to 100 unique IDs, including equipped items. Loot beyond the cap is discarded with a notification. Purchases, buyback and crafting check space before charging. Only eligible item stacks move through Home Storage.
+- Tierless equipment uses a category primary stat and the existing rarity bands. Level requirements keep their existing generation and eligibility rules. Pricing and material requirements use the previous entry-level rarity values. Migration retains IDs, locks, equipment assignments, level requirements, advancement and older overflow. It moves the historical Attack and Defense into the tierless stat breakdown, so categories that previously lacked their new primary stat gain that contribution. The original save is archived as `.pre-tierless`.
+- Advancement uses the live rarity-based material and currency schedule, including guaranteed single-step success and the first threshold’s saved eligible stats. The older failure schedule ends at +10, so a failure curve for +1 through +30 remains a balance decision.
+- General Shop keeps its existing catalogue, accepted sale items and 30-minute stock schedule. It validates live price, quantity and stock before committing, and keeps equipment sales at the Guild.
+- Godot 4.7.2 passed 3,030 regression checks. The Android 14 emulator installed the signed Guild Preview update in place, retained the previous Warrior save and produced an identical pre-migration archive. Touch input opened Profile and Attributes and completed a General Shop purchase and sale. Physical-device and frame-pacing coverage remain open.
+
 ## Implemented
 
 | Roadmap area | Current checkpoint |

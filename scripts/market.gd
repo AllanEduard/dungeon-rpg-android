@@ -2,11 +2,11 @@ class_name Market
 extends RefCounted
 
 const AchievementRules = preload("res://scripts/achievement_rules.gd")
+const Equipment = preload("res://scripts/equipment.gd")
 const Economy = preload("res://scripts/economy.gd")
 
 const RARITY_WEIGHTS := [50.0, 27.0, 15.0, 6.0, 1.8, 0.2]
 const GEAR_SLOTS := ["Weapon", "Shield", "Helmet", "Armor", "Gloves", "Boots", "Ring", "Necklace"]
-const GEAR_CAPACITY := 40
 const SUPPLY_STOCK := 20
 const UPGRADE_MATERIAL := "Slime Gel"
 
@@ -23,23 +23,24 @@ static func stock(slot: Dictionary, content: Dictionary, time: int) -> Dictionar
 	var offers: Array = []
 	var jobs: Array = content.classes.keys()
 	for index in range(12):
-		var tier := 1
+		var required := 1
 		while rng.randf() < 0.42:
-			tier += 1
+			required += 1
 		var rarity := rng.rand_weighted(PackedFloat32Array(RARITY_WEIGHTS))
 		var job: String = jobs[rng.randi_range(0, jobs.size() - 1)]
-		offers.append({"bought": false, "gear": roll_gear(rng, tier, rarity, job, "%d-%d" % [epoch, index])})
+		offers.append({"bought": false, "gear": roll_gear(rng, required, rarity, job, "%d-%d" % [epoch, index])})
 	slot.merchant = {"window": epoch, "offers": offers, "supplies": {}}
 	return slot.merchant
 
-static func roll_gear(rng: RandomNumberGenerator, tier: int, rarity: int, job: String, id: String) -> Dictionary:
+@warning_ignore("integer_division")
+static func roll_gear(rng: RandomNumberGenerator, required: int, rarity: int, job: String, id: String) -> Dictionary:
 	var pool := GameRules.ATTRIBUTES.duplicate()
 	var modifiers := {}
 	for index in rarity:
 		var pick := rng.randi_range(0, pool.size() - 1)
-		modifiers[pool.pop_at(pick)] = rng.randi_range(1, 1 + mini(tier, 5) / 3 + rarity / 2)
-	return {"id": id, "modifiers": modifiers, "tier": tier, "rarity": rarity, "class": job,
-		"slot": GEAR_SLOTS[rng.randi_range(0, GEAR_SLOTS.size() - 1)], "required": tier,
+		modifiers[pool.pop_at(pick)] = rng.randi_range(1, 1 + rarity / 2)
+	return {"id": id, "modifiers": modifiers, "rarity": rarity, "class": job,
+		"slot": GEAR_SLOTS[rng.randi_range(0, GEAR_SLOTS.size() - 1)], "required": required,
 		"upgrade": 0,
 		"bonus": 0, "enchant": 0}
 
@@ -47,11 +48,13 @@ static func supply_stock(merchant: Dictionary, name: String) -> int:
 	return maxi(0, SUPPLY_STOCK - merchant.get("supplies", {}).get(name, 0))
 
 static func max_supply(slot: Dictionary, merchant: Dictionary, content: Dictionary, name: String) -> int:
-	var unit: int = content.items.get(name, 0)
-	if unit <= 0:
+	if not content.items.has(name):
 		return 0
+	var unit: int = content.items[name]
+	var receivable := MAX_MONEY - int(slot.items.get(name, 0))
+	var limit := mini(supply_stock(merchant, name), receivable)
 	@warning_ignore("integer_division")
-	return mini(supply_stock(merchant, name), slot.bronze / unit)
+	return mini(limit, slot.bronze / unit) if unit > 0 else (limit if unit == 0 else 0)
 
 static func buy_supply(slot: Dictionary, content: Dictionary, name: String, quantity: int = 1) -> bool:
 	if quantity <= 0 or quantity > max_supply(slot, slot.merchant, content, name):
@@ -64,10 +67,11 @@ static func buy_supply(slot: Dictionary, content: Dictionary, name: String, quan
 	return true
 
 static func buy_gear(slot: Dictionary, index: int) -> bool:
-	if index < 0 or index >= slot.merchant.offers.size() or slot.gear.size() >= GEAR_CAPACITY:
+	var offers: Array = slot.merchant.get("offers", [])
+	if not slot.raid.is_empty() or index < 0 or index >= offers.size():
 		return false
-	var offer: Dictionary = slot.merchant.offers[index]
-	if offer.bought or not GameRules.spend(slot, gear_price(offer.gear)):
+	var offer: Dictionary = offers[index]
+	if offer.bought or not Equipment.can_acquire(slot, offer.gear) or not GameRules.spend(slot, gear_price(offer.gear)):
 		return false
 	offer.bought = true
 	AchievementRules.add(slot, "purchases")
@@ -75,63 +79,28 @@ static func buy_gear(slot: Dictionary, index: int) -> bool:
 	return true
 
 static func gear_price(gear: Dictionary) -> int:
-	return Economy.gear_price(gear.tier, gear.rarity) + maxi(0, gear.get("bonus", 1) - 1) * (12 + gear.tier * 8)
+	return Economy.GEAR_PRICES[gear.rarity] + maxi(0, gear.get("bonus", 1) - 1) * 20
 
 static func gear_resale(gear: Dictionary) -> int:
-	var base := Economy.gear_resale(gear.tier, gear.rarity)
+	var base: int = Economy.GEAR_RESALE[gear.rarity]
 	return base + maxi(0, gear.get("bonus", 1) - 1) + 2 * gear.get("upgrade", 0) + gear.get("enchant", 0)
 
-static func gear_name(gear: Dictionary, content: Dictionary) -> String:
-	return "%s %s %s T%d +%d (Lv%d)" % [content.rarities[gear.rarity],
-		gear["class"], gear.slot, gear.tier, gear.upgrade, gear.required]
-
 static func equip(slot: Dictionary, gear: Dictionary) -> bool:
-	if companion_equipped(slot, gear.id) or not slot.raid.is_empty() or gear["class"] != slot["class"] or gear.required > slot.level or not GEAR_SLOTS.has(gear.slot) or not slot.gear.has(gear):
+	if companion_equipped(slot, gear.id) or not slot.raid.is_empty() or gear["class"] != slot["class"] or gear.required > slot.level or not GEAR_SLOTS.has(gear.slot) or not slot.gear.has(gear) or not Equipment.unique_id(slot, gear.id):
 		return false
 	slot.equipped[gear.slot] = gear.id
 	return true
 
-static func award_gear(slot: Dictionary, gear: Dictionary) -> void:
+static func award_gear(slot: Dictionary, gear: Dictionary) -> bool:
+	if not Equipment.can_acquire(slot, gear):
+		slot["_gear_voided"] = slot.get("_gear_voided", 0) + 1
+		return false
+	slot.gear.append(gear)
 	AchievementRules.add(slot, "gear_found")
-	if slot.gear.size() >= GEAR_CAPACITY:
-		slot.overflow.append(gear)
-	else:
-		slot.gear.append(gear)
-
-static func raw_stat(gear: Dictionary, attack: bool) -> int:
-	var base := 0
-	if attack:
-		base = 5 if gear.slot == "Weapon" else int(gear.slot in ["Ring", "Necklace", "Gloves"])
-	elif gear.slot in ["Shield", "Helmet", "Armor", "Gloves", "Boots"]:
-		base = 4
-	if base == 0:
-		return 0
-	var step := int(gear.tier > 1) + int(gear.tier > 3) + int(gear.tier > 9)
-	return base + 4 * int(gear.rarity) + step
-
-static func original_stat(gear: Dictionary, stat: String) -> int:
-	if gear.is_empty():
-		return 0
-	var original: int = gear.get("modifiers", {}).get(stat, 0)
-	if stat == "ATK" or stat == "DEF":
-		var raw := raw_stat(gear, stat == "ATK")
-		if raw > 0:
-			original += raw + int(gear.get("bonus", 0))
-			if stat == "ATK":
-				original += int(gear.get("enchant", 0))
-	return original
-
-static func effective_stat(gear: Dictionary, stat: String) -> int:
-	return original_stat(gear, stat) + int(gear.get("advance_bonus", {}).get(stat, 0))
-
-static func attack_bonus(gear: Dictionary) -> int:
-	return effective_stat(gear, "ATK")
-
-static func defense_bonus(gear: Dictionary) -> int:
-	return effective_stat(gear, "DEF")
+	return true
 
 static func enchant_bones(gear: Dictionary) -> int:
-	return 1 + int(gear.rarity) + mini(8, int(gear.tier) - 1) + floori(gear.upgrade / 3.0)
+	return 1 + int(gear.rarity) + floori(gear.upgrade / 3.0)
 
 const SELL_MERCHANTS := [1, 2, 4]
 const BLACKSMITH_MATERIALS := [UPGRADE_MATERIAL]
@@ -256,7 +225,7 @@ static func buyback(slot: Dictionary, merchant: int, id: String, epoch: int) -> 
 		return false
 	if entry.has("gear"):
 		var gear: Dictionary = entry.gear
-		if slot.gear.size() >= GEAR_CAPACITY or (slot.gear + slot.overflow + slot.get("stored_gear", [])).any(func(piece): return piece.id == gear.id):
+		if not Equipment.can_acquire(slot, gear):
 			return false
 		slot.gear.append(gear)
 	else:

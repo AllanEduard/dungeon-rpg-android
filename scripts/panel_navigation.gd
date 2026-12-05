@@ -18,20 +18,17 @@ var feedback: Label
 var heading_text := ""
 var rows: VBoxContainer
 var modal_back := Callable()
-var requested_panel := Vector2(650, 443)
-var fill_safe_panel := false
+var compact_size := Vector2.ZERO
 var style := UiSkin.THEME.get_stylebox("panel", "PanelContainer")
 var shell_title: Label
 var detail_pane: PanelContainer
 var detail_action_row: VBoxContainer
 var detail_fraction := 0.40
-var fullscreen_equipment := false
 
 func _init(interface) -> void:
 	ui = interface
 
 func close_panel() -> void:
-	fullscreen_equipment = false
 	detail_pane = null
 	detail_action_row = null
 	modal_back = Callable()
@@ -50,7 +47,7 @@ func close_panel() -> void:
 		ui.start_screen.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
 	ui.hud.release_touch()
 
-func open_panel(heading: String, width: int = 650, height: int = 443, fill_safe: bool = false) -> void:
+func open_panel(heading: String, compact_extent: Vector2 = Vector2.ZERO) -> void:
 	var updating := is_instance_valid(panel) and heading == heading_text
 	var old_offset := scroll.scroll_vertical if is_instance_valid(scroll) and updating else 0
 	close_panel()
@@ -69,8 +66,7 @@ func open_panel(heading: String, width: int = 650, height: int = 443, fill_safe:
 	ui.root.add_child(panel)
 	var frame := panel
 	frame.draw.connect(func(): UiSkin.corners(frame, UiSkin.GOLD.darkened(0.17)))
-	requested_panel = Vector2(width, height)
-	fill_safe_panel = fill_safe
+	compact_size = compact_extent
 	fit_panel()
 
 	stack = VBoxContainer.new()
@@ -110,28 +106,82 @@ func open_panel(heading: String, width: int = 650, height: int = 443, fill_safe:
 func fit_panel() -> void:
 	if not is_instance_valid(panel):
 		return
-	if fullscreen_equipment:
-		panel.position = ui.hud.view_safe.position
-		panel.size = ui.hud.view_safe.size
-		return
-	var available: Vector2 = ui.hud.view_safe.size - Vector2(28, 28)
-	var extent := available if fill_safe_panel else requested_panel.min(available)
+	var safe: Rect2 = ui.hud.view_safe
+	var extent := safe.size if compact_size == Vector2.ZERO else compact_size.min(safe.size - Vector2(28, 28))
 	if is_instance_valid(detail_pane):
 		detail_pane.custom_minimum_size.x = clampf((extent.x - 54) * detail_fraction, 232, 445)
 	panel.size = extent
-	panel.position = (ui.hud.view_safe.get_center() - panel.size * 0.5).round()
+	panel.position = safe.position if compact_size == Vector2.ZERO else (safe.get_center() - panel.size * 0.5).round()
 
-func header_exit(action: Callable, label: String) -> void:
-	var header := HBoxContainer.new()
-	stack.add_child(header)
-	stack.move_child(header, 0)
-	shell_title.reparent(header)
-	shell_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var close := button_on(header, "×", action)
+func header_exit(action: Callable, label: String, enabled: bool = true) -> void:
+	var header := shell_title.get_parent() as HBoxContainer
+	if header == null:
+		header = HBoxContainer.new()
+		stack.add_child(header)
+		stack.move_child(header, 0)
+		shell_title.reparent(header)
+		shell_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var previous := header.get_node_or_null("HeaderClose")
+	if previous != null:
+		header.remove_child(previous)
+		previous.queue_free()
+	close_button(header, action, label, enabled)
+
+func close_button(header: HBoxContainer, action: Callable, label: String, enabled: bool = true) -> void:
+	var close := button_on(header, "×", action, enabled)
+	close.name = "HeaderClose"
 	close.custom_minimum_size.x = UiSkin.TOUCH_HEIGHT
 	close.add_theme_font_size_override("font_size", 27)
 	close.accessibility_name = label
 	close.tooltip_text = label
+
+func wallet_balance() -> HBoxContainer:
+	var balance := UiSkin.currency(ui.game.slot.bronze, 16, 20, true)
+	balance.name = "WalletBalance"
+	return balance
+
+func add_wallet() -> void:
+	var header := shell_title.get_parent() as HBoxContainer
+	var balance := wallet_balance()
+	header.add_child(balance)
+	header.move_child(balance, header.get_child_count() - 2)
+
+func refresh_wallet() -> void:
+	var balance := shell_title.get_parent().get_node_or_null("WalletBalance") as HBoxContainer
+	if balance != null:
+		UiSkin.update_currency(balance, ui.game.slot.bronze, 16, 20, true)
+
+func open_page(heading: String, exit: Callable) -> HBoxContainer:
+	open_panel(heading)
+	panel.add_theme_stylebox_override("panel", UiSkin.inset(Color("#141419"), UiSkin.LINE, 12))
+	fit_panel()
+	stack.add_theme_constant_override("separation", 7)
+	body.add_theme_constant_override("separation", 10)
+	rows.add_theme_constant_override("separation", 6)
+	header_exit(exit, "Close " + heading)
+	modal_back = exit
+	footer.hide()
+	return shell_title.get_parent() as HBoxContainer
+
+func sidebar(options: Array, active: String, choose: Callable, width: float = 118) -> void:
+	var surface := PanelContainer.new()
+	surface.custom_minimum_size.x = width
+	surface.add_theme_stylebox_override("panel", UiSkin.inset(Color("#1f2028"), Color.TRANSPARENT, 5))
+	body.add_child(surface)
+	body.move_child(surface, 0)
+	var list := scroll_list(surface)
+	var links := VBoxContainer.new()
+	links.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	links.add_theme_constant_override("separation", 3)
+	list.add_child(links)
+	for key in options:
+		var label: String = "Supplies and\nMaterials" if key == "Supplies and Materials" else ("Weapons" if key == "Weapon" else key)
+		var button := button_on(links, label, choose.bind(key), true, key == active)
+		button.custom_minimum_size = Vector2(0, 42)
+		button.add_theme_font_size_override("font_size", 16)
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		if key != active:
+			button.add_theme_stylebox_override("normal", UiSkin.inset(Color.TRANSPARENT, Color.TRANSPARENT, 8))
 
 func scroll_list(parent: Container) -> ScrollContainer:
 	var result := ScrollContainer.new()
@@ -156,7 +206,7 @@ func message_in_panel(line: String) -> void:
 	if is_instance_valid(feedback):
 		feedback.text = line
 		feedback.tooltip_text = line
-		if fill_safe_panel:
+		if feedback.get_parent() == footer:
 			footer.show()
 
 func click(action: Callable) -> void:
@@ -191,14 +241,21 @@ func back() -> bool:
 	return ui.start_screen.visible and ui.start_screen.back()
 
 func option(label: String, action: Callable, enabled: bool = true) -> void:
-	var fixed := label in ["Back", "Leave service", "Back to village", "Resume", "Cancel"]
+	if label == "Back":
+		modal_back = action
+		header_exit(action, "Back", enabled)
+		return
+	var fixed := label in ["Leave service", "Back to village", "Resume", "Cancel"]
 	if fixed:
 		modal_back = action
 	button_on(footer if fixed else rows, label, action, enabled)
 
-func grid() -> GridContainer:
+func grid(fit_viewport: bool = false) -> GridContainer:
 	var result := ChoiceGrid.new()
 	result.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if fit_viewport:
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+		result.column_viewport = scroll
 	rows.add_child(result)
 	return result
 
@@ -207,12 +264,15 @@ func tile(deck: GridContainer, label: String, icon_id: String, caption: String, 
 	var icon := Art.portrait(icon_id) if portrait else Art.icon(icon_id)
 	return deck.choice(label, icon, caption, click_for.bind(panel, action), enabled, accent, selected, portrait, [cost] if cost >= 0 else [])
 
-func top_row() -> HBoxContainer:
+func top_row(parent: VBoxContainer = null) -> HBoxContainer:
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_PASS
 	row.add_theme_constant_override("separation", 8)
-	stack.add_child(row)
-	stack.move_child(row, body.get_index())
+	if parent == null:
+		stack.add_child(row)
+		stack.move_child(row, body.get_index())
+	else:
+		parent.add_child(row)
 	return row
 
 func stat_card(parent: Container, icon: String, caption: String, value: String, tone: Color) -> void:
@@ -286,7 +346,7 @@ func dropdown(parent: Container, labels: Array, selected: String, on_change: Cal
 	parent.add_child(control)
 
 func inspector(title_value: String, icon_id: String = "", portrait: bool = false, width_fraction: float = 0.40,
-		art_size: int = 58, fixed_actions: bool = false, accent: Color = UiSkin.GOLD) -> VBoxContainer:
+		art_size: int = 58, fixed_actions: bool = false, accent: Color = UiSkin.GOLD, header_status: Label = null) -> VBoxContainer:
 	detail_pane = PanelContainer.new()
 	detail_pane.mouse_filter = Control.MOUSE_FILTER_STOP
 	detail_fraction = width_fraction
@@ -315,6 +375,9 @@ func inspector(title_value: String, icon_id: String = "", portrait: bool = false
 	title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	heading.add_child(title_label)
+	if header_status != null:
+		header_status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		heading.add_child(header_status)
 	column.add_child(HSeparator.new())
 	if fixed_actions:
 		detail_action_row = VBoxContainer.new()
@@ -330,7 +393,7 @@ func inspect_line(column: Container, value: String, tone: Color = UiSkin.MUTED) 
 
 func standalone_confirmation(title_text: String, description: String, action_text: String,
 		action: Callable, icon: String, problem: String = "") -> void:
-	open_panel(title_text, 570, 260)
+	open_panel(title_text, Vector2(570, 260))
 	dialog_copy(rows, icon, description, problem)
 	option("Cancel", close_panel)
 	button_on(footer, action_text, action, problem.is_empty(), true)
@@ -394,6 +457,17 @@ func show_confirmation(title_text: String, description: String, action_text: Str
 	var column := open_dialog(title_text)
 	if column == null:
 		return
+	if amount >= 0:
+		var title := column.get_child(0) as Label
+		var header := HBoxContainer.new()
+		column.add_child(header)
+		column.move_child(header, 0)
+		title.reparent(header)
+		title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		header.add_child(wallet_balance())
+		close_button(header, dismiss_confirmation, "Cancel")
 	dialog_copy(column, icon, description, problem)
 	if amount >= 0:
 		coin_line(column, "Amount", amount)

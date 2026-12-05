@@ -1,6 +1,7 @@
 class_name GameRules
 extends RefCounted
 
+const Equipment = preload("res://scripts/equipment.gd")
 const Expeditions = preload("res://scripts/expeditions.gd")
 const AchievementRules = preload("res://scripts/achievement_rules.gd")
 const Economy = preload("res://scripts/economy.gd")
@@ -38,13 +39,7 @@ static func assign_hotbar(slot: Dictionary, index: int, item: String) -> bool:
 	return true
 
 static func attribute(slot: Dictionary, stat: String) -> int:
-	var total: int = slot.attributes.get(stat, 0)
-	if slot.get("equipped", {}).is_empty():
-		return total
-	for piece in slot.gear:
-		if slot.equipped.get(piece.slot) == piece.id:
-			total += int(piece.get("modifiers", {}).get(stat, 0)) + int(piece.get("advance_bonus", {}).get(stat, 0))
-	return total
+	return int(slot.attributes.get(stat, 0)) + Equipment.equipped_bonus(slot, slot.get("equipped", {}), stat)
 
 static func max_stamina(slot: Dictionary) -> float:
 	return 100.0
@@ -56,10 +51,10 @@ static func load_content() -> Dictionary:
 
 static func new_slot(slot: int, job: String, now: int) -> Dictionary:
 	return {
-		"schema": 1, "wearable_version": 1, "revision": 0, "slot": slot, "seed": randi(),
+		"schema": 1, "wearable_version": 2, "revision": 0, "slot": slot, "seed": randi(),
 		"class": job, "level": 1, "xp": 0, "points": 0, "attributes": {},
 		"bronze": Economy.STARTING_BRONZE, "hp": 160.0, "items": {"Small Healing Potion": 5, "Scroll of Return": 1},
-		"hotbar": DEFAULT_HOTBAR.duplicate(), "gear": [], "equipped": {}, "storage": {}, "stored_gear": [], "overflow": [],
+		"hotbar": DEFAULT_HOTBAR.duplicate(), "gear": [], "equipped": {}, "storage": {}, "overflow": [],
 		"contracts": [], "quests": [], "achievements": [], "kills": 0, "clears": 0,
 		"achievement_stats": {"best_upgrade": 0}, "achievement_dates": {},
 		"merchant": {}, "last_seen": now, "available_at": 0, "unlocked": 0, "difficulty": 0,

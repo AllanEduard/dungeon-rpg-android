@@ -5,6 +5,7 @@ const Items = preload("res://scripts/consumables.gd")
 
 const Economy = preload("res://scripts/economy.gd")
 
+const WearableMigration = preload("res://scripts/wearable_migration.gd")
 const Rules = preload("res://scripts/rules.gd")
 const Saves = preload("res://scripts/save_store.gd")
 const Maze = preload("res://scripts/maze.gd")
@@ -91,6 +92,8 @@ func commit(candidate: Dictionary, announce: bool = true) -> bool:
 	if not saves.backup_wearable_migration(candidate):
 		notify_user("Could not back up this save.")
 		return false
+	var voided: int = candidate.get("_gear_voided", 0)
+	candidate.erase("_gear_voided")
 	candidate.last_seen = Rules.now(candidate, int(Time.get_unix_time_from_system()))
 	if candidate.has("buyback"):
 		Shop.prune_buyback(candidate, Shop.window(candidate.last_seen))
@@ -110,18 +113,22 @@ func commit(candidate: Dictionary, announce: bool = true) -> bool:
 				earned.append(id)
 				candidate.achievement_dates[id] = candidate.last_seen
 	if not saves.write(candidate):
+		if voided > 0:
+			candidate["_gear_voided"] = voided
 		notify_user("Save failed. Check storage and retry.")
 		return false
 	slot = candidate
+	if voided > 0:
+		notify_user("Equipment category full. %d reward(s) could not be received." % voided)
 	if not earned.is_empty():
 		ui.announce_achievements(earned)
 	return true
 
 func read_character(index: int) -> Dictionary:
 	var saved := saves.read(index)
-	if not saved.is_empty() and saved.get("wearable_version", 0) < 1:
+	if not saved.is_empty() and saved.get("wearable_version", 0) < WearableMigration.VERSION:
 		AchievementRules.seed_legacy(saved)
-		preload("res://scripts/wearable_migration.gd").migrate(saved)
+		WearableMigration.migrate(saved)
 	return saved if content.classes.has(saved.get("class", "")) else {}
 
 func select_slot(index: int, job: String = "", character_name: String = "") -> bool:
@@ -157,7 +164,7 @@ func select_slot(index: int, job: String = "", character_name: String = "") -> b
 		if not commit(Rules.finish(saved, "Defeat", end_time), false):
 			return false
 		notify_user("Unfinished raid resolved as defeat.")
-	elif new_character or grant_gold:
+	elif new_character or grant_gold or saves.read(index).get("wearable_version", 0) < WearableMigration.VERSION:
 		if not commit(saved, false):
 			return false
 	else:

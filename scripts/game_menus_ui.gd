@@ -26,7 +26,7 @@ func start_settings() -> void:
 	navigation.button_on(navigation.footer, "Controls", controls_help.bind(start_settings))
 
 func start_credits() -> void:
-	navigation.open_panel("Credits", 585, 330)
+	navigation.open_panel("Credits")
 	navigation.illustrated_line(navigation.rows, "banner", "Beneath the Village", "An indie dungeon RPG by Allan Eduard Alibo Jr.", 28)
 	navigation.illustrated_line(navigation.rows, "book", "Type and engine", "Flavia Regular by Rautan Studio. Built with Godot.", 28)
 	navigation.option("Back", title)
@@ -48,7 +48,7 @@ func confirm_character_deletion(index: int, character: String) -> void:
 	navigation.footer.get_child(1).grab_focus()
 
 func controls_help(origin: Callable = Callable()) -> void:
-	navigation.open_panel("Controls", 720, 452)
+	navigation.open_panel("Controls")
 	for row in [
 		["boots", "Move", "Drag the joystick. On keyboard, use WASD or the arrow keys."],
 		["door", "Interact", "Use the contextual button at doors, shops, loot and stairs. Keyboard E."],
@@ -63,7 +63,7 @@ func class_picker(slot: int) -> void:
 	ui.start_screen.new_character(slot)
 
 func pause_menu() -> void:
-	navigation.open_panel("Paused", 718, 438 if ui.game.world == "Dungeon" else 338)
+	navigation.open_panel("Paused")
 	var actions := navigation.grid()
 	navigation.tile(actions, "Adventurer’s pack", "pack", "", ui.bag.inventory)
 	navigation.tile(actions, "Character profile", ui.game.slot["class"], "", ui.character.open_profile.bind(pause_menu), true, UiSkin.LINE, false, true)
@@ -92,7 +92,7 @@ func confirm_quit() -> void:
 		navigation.standalone_confirmation("Leave this raid?", consequence, "Leave raid", action, "door")
 
 func show_save_retry() -> void:
-	navigation.open_panel("Save could not be written", 550, 230)
+	navigation.open_panel("Save could not be written", Vector2(550, 230))
 	navigation.illustrated_line(navigation.rows, "chest", "Check available storage", "Gameplay pauses until the save succeeds.")
 	navigation.button_on(navigation.footer, "Retry save", ui.game.try_retry, true, true)
 
@@ -100,7 +100,7 @@ func show_result(raid_materials: Dictionary = {}) -> void:
 	var result: Dictionary = ui.game.slot.last_result
 	var outcome: String = {"Clear":"Completed", "Defeat":"Defeated", "Extracted":"Extracted"}.get(result.outcome, result.outcome)
 	var tone := UiSkin.BAD if result.outcome == "Defeat" else UiSkin.GOLD
-	navigation.open_panel(outcome + " · Raid summary", 800, 438)
+	navigation.open_panel(outcome + " · Raid summary")
 	navigation.shell_title.add_theme_color_override("font_color", tone)
 	var stats := HBoxContainer.new()
 	stats.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -134,6 +134,8 @@ func show_result(raid_materials: Dictionary = {}) -> void:
 	if not result.terminated.is_empty():
 		navigation.illustrated_line(navigation.rows, "banner", "Returned to Guild", ", ".join(result.terminated), 32)
 	navigation.modal_back = navigation.close_panel
+	navigation.header_exit(navigation.close_panel, "Back to village")
+	navigation.add_wallet()
 	navigation.button_on(navigation.footer, "Back to village", navigation.close_panel, true, true)
 
 func toggle_recovery(enabled: bool, toggle: CheckButton) -> void:
@@ -145,7 +147,7 @@ func toggle_recovery(enabled: bool, toggle: CheckButton) -> void:
 
 func audio_settings(back: Callable) -> void:
 	var in_game: bool = ui.game.world != "Title" and not ui.game.slot.is_empty()
-	navigation.open_panel("Settings" if in_game else "Audio & graphics", 640, 490 if in_game else 445)
+	navigation.open_panel("Settings" if in_game else "Audio & graphics")
 	var quality_row := navigation.top_row()
 	quality_row.add_child(UiSkin.label("Combat graphics", 16))
 	navigation.dropdown(quality_row, ["Performance", "Balanced", "High"], ui.game.audio.quality, ui.game.audio.set_quality, 188)

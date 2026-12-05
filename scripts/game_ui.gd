@@ -206,9 +206,6 @@ var pending_add: Dictionary:
 	get:
 		return character.pending_add
 
-var pending_preview: Label:
-	get:
-		return character.pending_preview
 
 var apply_points: Button:
 	get:
@@ -241,12 +238,6 @@ var contract_filter: String:
 var achievement_toast: PanelContainer:
 	get:
 		return hud.achievement_toast
-
-var fullscreen_equipment: bool:
-	get:
-		return navigation.fullscreen_equipment
-	set(value):
-		navigation.fullscreen_equipment = value
 
 func _init(owner) -> void:
 	game = owner
@@ -305,8 +296,8 @@ func clear_achievement_toast() -> void:
 func close_panel() -> void:
 	navigation.close_panel()
 
-func open_panel(heading: String, width: int = 650, height: int = 443, fill_safe: bool = false) -> void:
-	navigation.open_panel(heading, width, height, fill_safe)
+func open_panel(heading: String) -> void:
+	navigation.open_panel(heading)
 
 func fit_panel() -> void:
 	navigation.fit_panel()

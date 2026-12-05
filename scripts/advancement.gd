@@ -48,6 +48,13 @@ static func affordable(slot: Dictionary, cost: Dictionary) -> bool:
 			return false
 	return true
 
+static func affordable_target(slot: Dictionary, gear: Dictionary, requested: int) -> int:
+	var current: int = gear.upgrade
+	for level in range(current + 1, mini(requested, LIMIT) + 1):
+		if not affordable(slot, quote(gear, level)):
+			return level - 1
+	return maxi(current, mini(requested, LIMIT))
+
 @warning_ignore("integer_division")
 static func advance(slot: Dictionary, gear: Dictionary, target: int, rng: RandomNumberGenerator) -> bool:
 	var cost := quote(gear, target)

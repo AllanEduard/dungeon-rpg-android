@@ -40,10 +40,10 @@ func fit() -> void:
 	var safe: Rect2 = ui.safe_viewport()
 	if page == "menu":
 		body.size = Vector2(minf(458, safe.size.x - 32), minf(504, safe.size.y - 22))
+		body.position = (safe.get_center() - body.size * 0.5).round()
 	else:
-		var desired := Vector2(780, 450) if page == "creation" else Vector2(656, 431)
-		body.size = desired.min(safe.size - Vector2(36, 26))
-	body.position = (safe.get_center() - body.size * 0.5).round()
+		body.size = safe.size
+		body.position = safe.position
 	if is_instance_valid(version_label):
 		version_label.position = (safe.end - version_label.get_minimum_size() - Vector2(17, 9)).round()
 
@@ -128,7 +128,6 @@ func show_slots() -> void:
 		add_slot(list, index, index == highlight)
 	var footer := HBoxContainer.new()
 	column.add_child(footer)
-	action(footer, "Back", "back", show_menu)
 	feedback = note(footer)
 
 func add_slot(list: VBoxContainer, index: int, marked: bool) -> void:
@@ -257,7 +256,6 @@ func new_character(index: int) -> void:
 	dossier.add_child(detail)
 	var footer := HBoxContainer.new()
 	column.add_child(footer)
-	action(footer, "Back", "back", show_slots)
 	feedback = note(footer)
 	create_button = action(footer, "Create Character", "plus", create_character, false, true)
 	pick_class(str(ui.game.content.classes.keys().front()))
@@ -408,7 +406,20 @@ func sheet(id: String, title: String, back_action: Callable) -> VBoxContainer:
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 8)
 	panel.add_child(column)
-	column.add_child(aligned(title, 32, GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	var header := HBoxContainer.new()
+	column.add_child(header)
+	var spacer := Control.new()
+	spacer.custom_minimum_size.x = UiSkin.TOUCH_HEIGHT
+	header.add_child(spacer)
+	var heading := aligned(title, 32, GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	heading.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	header.add_child(heading)
+	var close := action(header, "×", "", back_action)
+	close.custom_minimum_size.x = UiSkin.TOUCH_HEIGHT
+	close.add_theme_font_size_override("font_size", 27)
+	close.accessibility_name = "Back"
+	close.tooltip_text = "Back"
 	column.add_child(HSeparator.new())
 	animate_page()
 	return column
@@ -418,7 +429,8 @@ func action(parent: Container, title: String, icon: String, callback: Callable,
 	var button := Button.new()
 	button.name = title.replace(" ", "") if not title.is_empty() else "Delete"
 	button.text = title
-	button.icon = symbol(icon)
+	if not icon.is_empty():
+		button.icon = symbol(icon)
 	button.expand_icon = true
 	button.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT if not title.is_empty() else HORIZONTAL_ALIGNMENT_CENTER
 	button.add_theme_constant_override("icon_max_width", 23)

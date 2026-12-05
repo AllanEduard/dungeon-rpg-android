@@ -1,17 +1,19 @@
 extends RefCounted
 
+const Equipment = preload("res://scripts/equipment.gd")
 const THEME = preload("res://assets/ui/village_theme.tres")
-const GOLD := Color("#dfc18a")
-const TEXT := Color("#f3ead9")
-const MUTED := Color("#c6beae")
+const GOLD := Color("#c8a66a")
+const TEXT := Color("#e6d8b5")
+const MUTED := Color("#adaab1")
 const LINE := Color("#776144")
-const PANEL := Color("#242832")
+const PANEL := Color("#292b35")
 const RECESSED := Color("#181b25")
 const RAISED := Color("#2e333e")
 const HEALTH := Color("#cf6863")
 const STAMINA := Color("#86bd83")
-const GOOD := Color("#acd790")
+const GOOD := Color("#79c779")
 const BAD := Color("#efa099")
+const DANGER := Color("#a94b4b")
 const RARITY := [Color("#c3c2b8"), Color("#9ab87d"), Color("#79adce"), Color("#bc96d7"), Color("#e1b76c"), Color("#e98e87")]
 const TOUCH_HEIGHT := 48
 
@@ -41,7 +43,8 @@ static func button_styles(button: Button, accent: Color = LINE, selected: bool =
 		return
 	var key := [accent, selected, primary]
 	if not button_cache.has(key):
-		var fill := Color("#55412e") if primary else (Color("#363031") if selected else RAISED)
+		var fill := Color("#40292f") if primary and accent == DANGER else (
+			Color("#4d3e28") if primary else (Color("#40382c") if selected else PANEL))
 		button_cache[key] = {
 			"normal": box(fill, accent if selected or primary else accent.darkened(0.30), 6, 2 if selected else 1),
 			"hover": box(fill.lightened(0.09), accent.lightened(0.15), 6),
@@ -61,6 +64,39 @@ static func label(value: String, point_size: int, tone: Color = TEXT) -> Label:
 
 static func title(value: String, point_size: int = 25, tone: Color = GOLD) -> Label:
 	return label(value, point_size, tone)
+
+static func stat_line(parent: Container, caption: String) -> Array[Label]:
+	var line := HBoxContainer.new()
+	line.custom_minimum_size.y = 29
+	line.add_theme_constant_override("separation", 0)
+	parent.add_child(line)
+	var name := label(caption, 15)
+	name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	line.add_child(name)
+	var base := label("", 15)
+	line.add_child(base)
+	var bonus := label("", 15, GOOD)
+	line.add_child(bonus)
+	return [base, bonus]
+
+static func bonus_text(value: int) -> String:
+	return "(%+d)" % value if value != 0 else ""
+
+static func equipment_stats(parent: Container, piece: Dictionary, primary_name: String) -> void:
+	var primary := stat_line(parent, primary_name)
+	primary[0].text = str(Equipment.primary_value(piece))
+	parent.add_child(HSeparator.new())
+	var stats := HBoxContainer.new()
+	parent.add_child(stats)
+	for keys in Equipment.STAT_COLUMNS:
+		var column := VBoxContainer.new()
+		column.add_theme_constant_override("separation", 4)
+		column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		stats.add_child(column)
+		for stat in keys:
+			var line := stat_line(column, "LUCK" if stat == "LUK" else stat)
+			line[0].text = str(Equipment.substat(piece, stat))
+			line[1].text = bonus_text(piece.get("advance_bonus", {}).get(stat, 0))
 
 static func image(texture: Texture2D, height: float, width: float = 0.0) -> TextureRect:
 	var result := TextureRect.new()
@@ -87,14 +123,14 @@ const Art = preload("res://scripts/rpg_art.gd")
 const COIN_ICONS := ["gold_coin", "silver_coin", "bronze_coin"]
 const COIN_NAMES := ["gold", "silver", "bronze"]
 
-static func currency(amount: int, point_size: int = 15, extent: float = 19.0) -> HBoxContainer:
+static func currency(amount: int, point_size: int = 15, extent: float = 19.0, show_zero: bool = false) -> HBoxContainer:
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_constant_override("separation", 8)
-	update_currency(row, amount, point_size, extent)
+	update_currency(row, amount, point_size, extent, show_zero)
 	return row
 
-static func update_currency(row: HBoxContainer, amount: int, point_size: int, extent: float) -> void:
+static func update_currency(row: HBoxContainer, amount: int, point_size: int, extent: float, show_zero: bool = false) -> void:
 	for previous in row.get_children():
 		row.remove_child(previous)
 		previous.queue_free()
@@ -102,7 +138,7 @@ static func update_currency(row: HBoxContainer, amount: int, point_size: int, ex
 	var denominations := [amount / 100, (amount % 100) / 10, amount % 10]
 	var spoken := PackedStringArray()
 	for index in denominations.size():
-		if denominations[index] == 0 and (amount != 0 or index != 2):
+		if not show_zero and denominations[index] == 0 and (amount != 0 or index != 2):
 			continue
 		var group := HBoxContainer.new()
 		group.mouse_filter = Control.MOUSE_FILTER_IGNORE

@@ -13,6 +13,7 @@ const Rules = preload("res://scripts/rules.gd")
 const Maze = preload("res://scripts/maze.gd")
 const AchievementRules = preload("res://scripts/achievement_rules.gd")
 const GuildRules = preload("res://scripts/guild.gd")
+const Equipment = preload("res://scripts/equipment.gd")
 const MarketRules = preload("res://scripts/market.gd")
 const ATTACK_DELAY := 0.48
 const DODGE_COST := 15.0
@@ -718,11 +719,9 @@ func base_attack(snapshot: Dictionary, job: String, is_player: bool, id: String 
 	var equipment: Dictionary = snapshot.equipped if is_player else contract(snapshot, id).get("equipped", {})
 	var invested: int = snapshot.attributes.get(scaling, 0) if is_player else (snapshot.level - 1) * 2
 	var attack: float = 30.0 + (snapshot.level - 1) * 2.0 + 2.0 * invested
-	for gear in snapshot.gear:
-		if equipment.get(gear.slot) == gear.id:
-			attack += MarketRules.attack_bonus(gear)
-			if scaling != "ATK":
-				attack += 2.0 * MarketRules.effective_stat(gear, scaling)
+	attack += Equipment.equipped_bonus(snapshot, equipment, "ATK")
+	if scaling != "ATK":
+		attack += 2.0 * Equipment.equipped_bonus(snapshot, equipment, scaling)
 	return attack
 
 func attack_power(job: String, is_player: bool, id: String = "") -> float:
@@ -734,18 +733,10 @@ func gear_contribution(snapshot: Dictionary, id: String, attack: bool, stat: Str
 	if id.is_empty():
 		return 0
 	var equipped: Dictionary = contract(snapshot, id).get("equipped", {})
-	var total := 0
-	for piece in snapshot.gear:
-		if equipped.get(piece.slot) == piece.id:
-			total += MarketRules.effective_stat(piece, stat if not stat.is_empty() else ("ATK" if attack else "DEF"))
-	return total
+	return Equipment.equipped_bonus(snapshot, equipped, stat if not stat.is_empty() else ("ATK" if attack else "DEF"))
 
 func defense_rating(snapshot: Dictionary) -> float:
-	var defense: float = 10.0 + snapshot.attributes.get("DEF", 0) + Rules.attribute(snapshot, "VIT")
-	for gear in snapshot.gear:
-		if gear.id == snapshot.equipped.get(gear.slot, ""):
-			defense += MarketRules.defense_bonus(gear)
-	return defense
+	return 10.0 + Rules.attribute(snapshot, "DEF") + Rules.attribute(snapshot, "VIT")
 
 func wounded_allies(snapshot: Dictionary, origin: Vector2, reach: float) -> Array:
 	var maximum := Rules.max_hp(snapshot)
@@ -868,9 +859,9 @@ func hit_enemy(enemy: Dictionary, raw: float, source: String = "", critical: boo
 func award_raid_gear(next: Dictionary, scale: float, source: String,
 		rng: RandomNumberGenerator, table: String = "default") -> void:
 	var raid: Dictionary = next.raid
-	var tier: int = raid.floor + 1 + raid.difficulty
+	var required: int = raid.floor + 1 + raid.difficulty
 	while rng.randf() < 0.18:
-		tier += 1
+		required += 1
 	var boost := minf(1.8, 1.0 + raid.floor * 0.12 + raid.difficulty * 0.2
 		+ (scale - 1.0) * 0.2 + Rules.attribute(next, "LUK") * 0.01)
 	var weights: Array = MarketRules.RARITY_WEIGHTS
@@ -881,9 +872,8 @@ func award_raid_gear(next: Dictionary, scale: float, source: String,
 		weights = Loot.REGULAR_WEIGHTS
 	var rarity := Loot.rarity(weights, boost, rng)
 	var gear_id := "%s-%d-%s" % [raid.id, raid.floor, source]
-	var gear := MarketRules.roll_gear(rng, tier, rarity, next["class"], gear_id)
-	MarketRules.award_gear(next, gear)
-	if rarity == 5:
+	var gear := MarketRules.roll_gear(rng, required, rarity, next["class"], gear_id)
+	if MarketRules.award_gear(next, gear) and rarity == 5:
 		Rules.achievement(next, "Mythic Find")
 
 func remove_enemy(enemy: Dictionary) -> void:

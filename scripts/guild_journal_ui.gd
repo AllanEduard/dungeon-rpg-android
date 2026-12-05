@@ -30,14 +30,10 @@ func _init(interface) -> void:
 
 func guild_tabs() -> void:
 	var tabs: HBoxContainer = ui.top_row()
-	for tab in ["Available", "Active", "Achievements", "Sell Loot"]:
+	for tab in ["Available", "Active"]:
 		var button: Button = ui.button_on(tabs, tab, open_quest_tab.bind(tab), true, tab == quest_tab)
-		button.icon = Art.icon({"Available": "sword", "Active": "book", "Achievements": "crown", "Sell Loot": "coin"}[tab])
+		button.icon = Art.icon("sword" if tab == "Available" else "book")
 		button.add_theme_constant_override("icon_max_width", 19)
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tabs.add_child(spacer)
-	tabs.add_child(ui.currency_row(ui.game.slot.bronze, 14, 17))
 
 func enter_tab(tab: String) -> void:
 	quest_selected = ""
@@ -49,12 +45,16 @@ func quests() -> void:
 	if quest_tab == "Sell Loot":
 		ui.merchant_screen.begin_sell(leave_quests)
 		return
-	ui.open_panel("Adventurers’ Guild", 920, 506)
-	guild_tabs()
 	if quest_tab == "Achievements":
+		ui.open_panel("Achievements")
 		ui.option("Back", leave_quests)
+		ui.navigation.add_wallet()
 		achievement_gallery()
 		return
+	ui.open_panel("Adventurers' Guild")
+	ui.option("Back", leave_quests)
+	ui.navigation.add_wallet()
+	guild_tabs()
 	var active: Array = ui.game.slot.get("quests", []).filter(func(quest): return not quest.claimed)
 	var viewing_active := quest_tab == "Active"
 	var ids: Array = active.map(func(quest): return quest.id) if viewing_active else GuildRules.offers(ui.game.slot, ui.game.time())
@@ -65,7 +65,6 @@ func quests() -> void:
 	if ids.is_empty():
 		ui.info("No active quests. Accept one from Available." if viewing_active else
 			"No offers in this rotation. Check your active quests or return later.")
-		ui.option("Back", leave_quests)
 		return
 	var split: bool = ui.panel.size.x >= 650.0
 	if not ids.has(quest_selected):
@@ -75,11 +74,11 @@ func quests() -> void:
 		for id in ids:
 			quest_card(id, viewing_active, active.size())
 	if quest_selected.is_empty() or (not split and not quest_detail_open):
-		ui.option("Back", leave_quests)
 		return
 	var detail: VBoxContainer = ui.inspector(QUEST_TITLES[quest_selected], QUEST_ICONS[quest_selected], false, 0.44, 36) if split else ui.rows
 	show_quest_detail(detail, ui.footer, quest_selected, viewing_active, active.size())
-	ui.option("Back", leave_quests if split else close_quest_detail)
+	if not split:
+		ui.option("Back", close_quest_detail)
 
 func leave_quests() -> void:
 	if quest_tab == "Sell Loot":
@@ -242,7 +241,7 @@ func achievement_detail(group: Dictionary, gallery_offset: int = -1) -> void:
 	var offset: int = ui.scroll.scroll_vertical if gallery_offset < 0 else gallery_offset
 	var members: Array = group.members
 	var grouped := members.size() > 1
-	ui.open_panel(group.label if grouped else "Achievement Detail", 840, 506)
+	ui.open_panel(group.label if grouped else "Achievement Detail")
 	var header: HBoxContainer = ui.top_row()
 	header.add_child(UiSkin.image(Art.icon(group.icon), 27, 27))
 	header.add_child(UiSkin.label(achievement_tier_summary(members), 16, UiSkin.GOLD))
@@ -283,6 +282,7 @@ func achievement_detail(group: Dictionary, gallery_offset: int = -1) -> void:
 	ui.option("Back", func():
 		quests()
 		ui.restore_scroll(ui.scroll, offset))
+	ui.navigation.add_wallet()
 
 func claim_achievement(id: String, group: Dictionary, offset: int) -> void:
 	var next: Dictionary = ui.game.slot.duplicate(true)
