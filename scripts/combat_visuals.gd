@@ -42,7 +42,7 @@ func emit(kind: String, from: Vector2, target: Vector2, time: float, radius: flo
 func clear() -> void:
 	entries.clear()
 
-func render(surface: Node2D, time: float, visible: Rect2, revealed: Dictionary) -> void:
+func render(surface: Node2D, time: float, visible: Rect2, revealed: Dictionary, damage_text: bool) -> void:
 	for i in range(entries.size() - 1, -1, -1):
 		var event: Dictionary = entries[i]
 		var style: Array = TYPES[event.kind]
@@ -54,7 +54,7 @@ func render(surface: Node2D, time: float, visible: Rect2, revealed: Dictionary) 
 			continue
 		if not visible.has_point(event.at) and not visible.has_point(event.from):
 			continue
-		paint(surface, event, progress, style[1])
+		paint(surface, event, progress, style[1], damage_text)
 
 func render_frost_projectiles(surface: Node2D, projectiles: Array[Dictionary], time: float,
 		visible: Rect2, revealed: Dictionary) -> void:
@@ -88,7 +88,7 @@ func draw_crystal(surface: Node2D, at: Vector2, direction: Vector2, size: float)
 	surface.draw_texture_rect(Art.icon("combat:ice_crystal"), Rect2(Vector2.ONE * -size * 0.5, Vector2.ONE * size), false)
 	surface.draw_set_transform(Vector2.ZERO)
 
-func paint(surface: Node2D, event: Dictionary, t: float, color: Color) -> void:
+func paint(surface: Node2D, event: Dictionary, t: float, color: Color, damage_text: bool) -> void:
 	var from: Vector2 = event.from
 	var at: Vector2 = event.at
 	var fade := Color(color, minf(1.0, 1.38 - t * 1.35))
@@ -180,7 +180,7 @@ func paint(surface: Node2D, event: Dictionary, t: float, color: Color) -> void:
 				shield(surface, at, 0.2, fade)
 			elif event.kind == "Critical":
 				sparks(surface, at - Vector2(0, 12), 8.0 + t * 21.0, 7, t, fade)
-			if not event.value.is_empty():
+			if damage_text and not event.value.is_empty():
 				surface.title_at(event.value, at + Vector2(10.0 * t, -21.0 - t * 25.0), fade,
 					18 if event.kind == "Critical" else 14)
 

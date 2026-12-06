@@ -1,8 +1,13 @@
 extends GridContainer
 
 const UiSkin = preload("res://scripts/ui_skin.gd")
-const CELL := Vector2(122, 118)
-const GAP := 12
+const CELL := Vector2(112, 120)
+const SERVICE_CELL := Vector2(124, 124)
+const PORTRAIT_CELL := Vector2(122, 120)
+const ICON_CELL := Vector2(68, 68)
+const STORAGE_CELL := Vector2(88, 88)
+const SUMMARY_CELL := Vector2(238, 112)
+const GAP := 8
 const COMPACT_TEXT_SIZE := 13
 
 var cell_size := CELL
@@ -10,9 +15,9 @@ var gap := GAP
 var column_limit := 8
 var column_viewport: ScrollContainer
 var stretch_cards := false
-var icon_height := 46.0
+var icon_height := 36.0
 var compact_tile_text := false
-var content_alignment := BoxContainer.ALIGNMENT_CENTER
+var height_update_pending := false
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_PASS
@@ -48,6 +53,7 @@ func item_tile(icon: Texture2D, caption: String, badge: String, action: Callable
 	status.name = "Status"
 	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	status.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	tile.add_child(status)
 	status.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 5)
 	tile.pressed.connect(action)
@@ -73,30 +79,36 @@ func choice(title: String, icon: Texture2D, caption: String, action: Callable, e
 	UiSkin.button_styles(button, accent, selected)
 	add_child(button)
 	var content := VBoxContainer.new()
+	content.name = "CardContent"
 	content.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var horizontal_padding := 4 if compact_tile_text else 6
+	var vertical_padding := 4 if compact_tile_text else 5
+	button.add_child(content)
 	content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var horizontal_padding := 4 if compact_tile_text else 9
-	var vertical_padding := 4 if compact_tile_text else 7
 	content.offset_left = horizontal_padding
 	content.offset_right = -horizontal_padding
 	content.offset_top = vertical_padding
 	content.offset_bottom = -vertical_padding
-	content.alignment = content_alignment
 	content.add_theme_constant_override("separation", 2 if compact_tile_text else 4)
-	button.add_child(content)
 	var height := maxf(icon_height, 52.0) if portrait else icon_height
 	var mount := PanelContainer.new()
+	mount.name = "Icon"
 	mount.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mount.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	mount.add_theme_stylebox_override("panel", UiSkin.box(UiSkin.RECESSED, accent.darkened(0.40), 4))
 	mount.add_child(UiSkin.image(icon, height, height + 8))
 	content.add_child(mount)
 	var heading := UiSkin.label(title, COMPACT_TEXT_SIZE if compact_tile_text else 16)
+	heading.name = "Title"
 	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	if compact_tile_text:
 		compact_label(heading)
 	else:
+		heading.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		heading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		heading.max_lines_visible = 2
+		var font := UiSkin.THEME.default_font
+		heading.custom_minimum_size.y = 2 * font.get_height(16) + UiSkin.THEME.get_constant("line_spacing", "Label")
 	content.add_child(heading)
 	if not caption.is_empty():
 		var caption_size := COMPACT_TEXT_SIZE if compact_tile_text else 14
@@ -115,22 +127,47 @@ func choice(title: String, icon: Texture2D, caption: String, action: Callable, e
 			else:
 				meta.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			content.add_child(meta)
+	var price: HBoxContainer
 	for detail in details:
 		if detail is int:
-			var coins := UiSkin.currency(detail, 13, 16)
-			coins.alignment = BoxContainer.ALIGNMENT_CENTER
-			content.add_child(coins)
+			price = UiSkin.currency(detail, 13, 12, false, 2)
 			continue
 		var line := UiSkin.label(detail, 13, UiSkin.TEXT)
 		line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		content.add_child(line)
+	if price != null:
+		var spacer := Control.new()
+		spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		content.add_child(spacer)
+		price.name = "Price"
+		price.alignment = BoxContainer.ALIGNMENT_CENTER
+		content.add_child(price)
+		button.tooltip_text += "\n" + price.accessibility_name
 	if not enabled:
 		content.modulate.a = 0.52
-	content.minimum_size_changed.connect(func():
-		button.custom_minimum_size.y = maxf(cell_size.y, content.get_combined_minimum_size().y + 2 * vertical_padding + 2))
+	if not compact_tile_text:
+		content.minimum_size_changed.connect(queue_card_height_update)
+		queue_card_height_update()
 	button.pressed.connect(action)
 	return button
+
+func queue_card_height_update() -> void:
+	if not height_update_pending:
+		height_update_pending = true
+		update_card_heights.call_deferred()
+
+func update_card_heights() -> void:
+	height_update_pending = false
+	var height := cell_size.y
+	for card in get_children():
+		var content := card.get_node_or_null("CardContent") as VBoxContainer
+		if content != null:
+			height = maxf(height, ceilf(content.get_combined_minimum_size().y + content.offset_top - content.offset_bottom))
+	for card in get_children():
+		if card.has_node("CardContent"):
+			card.custom_minimum_size.y = height
 
 func compact_label(label: Label) -> void:
 	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS

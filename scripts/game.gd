@@ -4,6 +4,7 @@ const Expeditions = preload("res://scripts/expeditions.gd")
 const Items = preload("res://scripts/consumables.gd")
 
 const Economy = preload("res://scripts/economy.gd")
+const RaidLoot = preload("res://scripts/raid_loot.gd")
 
 const WearableMigration = preload("res://scripts/wearable_migration.gd")
 const Rules = preload("res://scripts/rules.gd")
@@ -49,6 +50,7 @@ var opened_chests: Array[Vector2] = []
 var revealed := {}
 var rng := RandomNumberGenerator.new()
 var hud_elapsed := 0.0
+var hud_world := ""
 var active_time := 0.0
 var last_journal := 0.0
 var next_spawn := 0.0
@@ -89,9 +91,6 @@ func notify_user(text: String, amount: int = -1) -> void:
 	message_until = Time.get_ticks_msec() + 4200
 
 func commit(candidate: Dictionary, announce: bool = true) -> bool:
-	if not saves.backup_wearable_migration(candidate):
-		notify_user("Could not back up this save.")
-		return false
 	var voided: int = candidate.get("_gear_voided", 0)
 	candidate.erase("_gear_voided")
 	candidate.last_seen = Rules.now(candidate, int(Time.get_unix_time_from_system()))
@@ -115,7 +114,7 @@ func commit(candidate: Dictionary, announce: bool = true) -> bool:
 	if not saves.write(candidate):
 		if voided > 0:
 			candidate["_gear_voided"] = voided
-		notify_user("Save failed. Check storage and retry.")
+		notify_user(saves.write_error)
 		return false
 	slot = candidate
 	if voided > 0:
@@ -370,8 +369,7 @@ func interact() -> void:
 		"exit": load_village(respawn)
 		"npc": ui.service()
 		"rescue": combat.start_rescue()
-		"clear_exit": finish_raid("Clear")
-		"stairs": ui.review_descent()
+		"clear_exit", "stairs": ui.review_descent()
 		"encounter": encounter.interact()
 		"chest":
 			open_chest(target.pos)
@@ -384,7 +382,7 @@ func open_chest(location: Vector2) -> void:
 		return
 	var candidate := slot.duplicate(true)
 	candidate.raid.coins += Economy.chest_coins(candidate.raid.floor)
-	combat.award_raid_gear(candidate, combat.multiplier(), "chest-%s" % str(location), rng, "guaranteed")
+	combat.award_raid_gear(candidate, combat.multiplier(), "chest-%s" % str(location), rng, "guaranteed", RaidLoot.CHESTS)
 	if commit(candidate):
 		chests.erase(location)
 		opened_chests.append(location)
@@ -395,9 +393,9 @@ func open_chest(location: Vector2) -> void:
 
 func move_actor(location: Vector2, offset: Vector2) -> Vector2:
 	var result := location
-	if can_stand(result + Vector2(offset.x, 0)):
+	if offset.x != 0.0 and can_stand(result + Vector2(offset.x, 0)):
 		result.x += offset.x
-	if can_stand(result + Vector2(0, offset.y)):
+	if offset.y != 0.0 and can_stand(result + Vector2(0, offset.y)):
 		result.y += offset.y
 	return result
 
@@ -411,7 +409,9 @@ func can_stand(location: Vector2) -> bool:
 func frame_camera(weight: float) -> void:
 	var size := get_viewport_rect().size
 	var target := pos
-	camera.zoom = Vector2.ONE
+	var zoom_value := Vector2.ONE * 1.18 if world == "Interior" else Vector2.ONE
+	if camera.zoom != zoom_value:
+		camera.zoom = zoom_value
 	match world:
 		"Village", "Title":
 			target = layout.village_camera(pos, size)
@@ -419,7 +419,6 @@ func frame_camera(weight: float) -> void:
 			return
 		"Interior":
 			target = Vector2(480, 270)
-			camera.zoom = Vector2.ONE * 1.18
 	camera.position = camera.position.lerp(target, weight)
 
 func set_command(name: String) -> void:
@@ -485,7 +484,9 @@ func _physics_process(delta: float) -> void:
 	view.refresh_ground()
 	view.queue_redraw()
 	hud_elapsed += delta
-	if world != "Dungeon" or hud_elapsed >= 0.09:
+	# Keep moving interaction prompts and the short teleport flash responsive.
+	if hud_elapsed >= 0.09 or world != hud_world or (world != "Dungeon" and (walking or teleport_until > Time.get_ticks_msec())):
+		hud_world = world
 		hud_elapsed = 0.0
 		ui.refresh()
 	else:

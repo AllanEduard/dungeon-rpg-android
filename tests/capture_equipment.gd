@@ -72,13 +72,9 @@ func capture() -> void:
 	game.building = 2
 	game.ui.open_gear_browser("Upgrade")
 	game.ui.wearable_picker.choose("Weapon-04")
-	game.ui.wearable_picker.set_target(1)
-	game.ui.wearable_picker.choose("Weapon-05")
 	await shot("05a-weapon-advancement")
 	game.ui.wearable_picker.switch_category("Helmet")
 	game.ui.wearable_picker.choose("Helmet-04")
-	game.ui.wearable_picker.set_target(1)
-	game.ui.wearable_picker.choose("Helmet-05")
 	await shot("05b-helmet-advancement")
 	game.building = 1
 	game.ui.service()

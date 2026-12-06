@@ -5,6 +5,7 @@ const AchievementRules = preload("res://scripts/achievement_rules.gd")
 const GuildRules = preload("res://scripts/guild.gd")
 const UiSkin = preload("res://scripts/ui_skin.gd")
 const Art = preload("res://scripts/rpg_art.gd")
+const ChoiceGrid = preload("res://scripts/ui_choice_grid.gd")
 const QUEST_TITLES := {"Kills": "Dungeon Hunt", "Materials": "Goblin Ear Delivery",
 	"Bosses": "Boss Bounty", "Corruption": "Corruption Hunt", "Clear": "Full Descent",
 	"Speed": "Timed Descent", "Contracts": "Party Contract"}
@@ -168,14 +169,9 @@ func achievement_gallery() -> void:
 		var earned: int = entries.filter(func(entry): return entry[0] in ui.game.slot.achievements).size()
 		header.add_child(UiSkin.title("%s   %d / %d" % [category, earned, entries.size()], 17))
 		ui.rows.add_child(header)
-		var deck := GridContainer.new()
-		deck.mouse_filter = Control.MOUSE_FILTER_PASS
-		deck.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		deck.add_theme_constant_override("h_separation", 12)
-		deck.add_theme_constant_override("v_separation", 12)
-		ui.rows.add_child(deck)
-		deck.resized.connect(func(): deck.columns = clampi(floori((deck.size.x + 12.0) / 250.0), 1, 3))
-		deck.columns = clampi(floori((ui.panel.size.x - 38.0) / 250.0), 1, 3)
+		var deck: ChoiceGrid = ui.navigation.grid(true)
+		deck.cell_size = ChoiceGrid.SUMMARY_CELL
+		deck.column_limit = 3
 		for group in groups:
 			if group.members.front()[2] == category:
 				achievement_card(deck, group)
@@ -199,8 +195,6 @@ func achievement_card(deck: GridContainer, group: Dictionary) -> void:
 	if grouped:
 		name_text += ", view all tiers"
 	var column: VBoxContainer = ui.guild_card(deck, name_text, achievement_detail.bind(group), UiSkin.GOOD if earned else UiSkin.LINE)
-	var card: Button = column.get_parent()
-	card.custom_minimum_size.x = 208
 	var header := HBoxContainer.new()
 	column.add_child(header)
 	header.add_child(UiSkin.image(Art.icon(group.icon), 23, 25))

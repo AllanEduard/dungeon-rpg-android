@@ -96,30 +96,23 @@ func track_shop(bar: HBoxContainer, epoch: int, refresh: Callable) -> void:
 	merchant_refresh = refresh
 	merchant_countdown()
 
-func shop_grid(cell_size: Vector2) -> ChoiceGrid:
-	var deck := ChoiceGrid.new()
-	ui.scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
-	deck.column_viewport = ui.scroll
+func shop_grid() -> ChoiceGrid:
+	var deck: ChoiceGrid = ui.navigation.grid(true)
 	deck.column_limit = 6
-	deck.cell_size = cell_size
-	deck.gap = 7
-	deck.icon_height = 40
-	ui.rows.add_child(deck)
 	return deck
 
 func shop_inspector() -> VBoxContainer:
-	var pane: VBoxContainer = ui.inset_column(ui.body, UiSkin.PANEL, 275, 11)
+	var pane: VBoxContainer = ui.inset_column(ui.body, UiSkin.PANEL, 275, 8)
+	pane.add_theme_constant_override("separation", 4)
 	ui.scroll.size_flags_stretch_ratio = 2.1
 	pane.get_parent().size_flags_stretch_ratio = 1.0
 	return pane
 
 func shop_details(pane: VBoxContainer) -> VBoxContainer:
-	pane.add_child(HSeparator.new())
-	var details: ScrollContainer = ui.navigation.scroll_list(pane)
-	details.custom_minimum_size.y = 48
 	var copy := VBoxContainer.new()
-	copy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	details.add_child(copy)
+	copy.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	copy.add_theme_constant_override("separation", 3)
+	pane.add_child(copy)
 	return copy
 
 func render_general() -> void:
@@ -130,7 +123,7 @@ func render_general() -> void:
 	shop_header("General Shop", ui.close_panel, open_general.bind(not general_selling), next_mode)
 	shop_mode(mode, stock.window, render_general)
 	var catalog := general_catalog(snapshot, stock)
-	var deck := shop_grid(Vector2(95, 118))
+	var deck := shop_grid()
 	if merchant_selected not in catalog:
 		merchant_selected = "" if catalog.is_empty() else catalog.keys().front()
 		merchant_amount = 1
@@ -147,7 +140,7 @@ func render_general() -> void:
 	var entry: Dictionary = catalog[merchant_selected]
 	var id: String = entry.item
 	var item: Dictionary = Items.DEFINITIONS.get(id, {})
-	ui.illustrated_line(pane, Art.item_icon(id), id, "" if item.is_empty() else ui.game.content.rarities[entry.rarity], 52)
+	ui.illustrated_line(pane, Art.item_icon(id), id, "" if item.is_empty() else ui.game.content.rarities[entry.rarity], 38)
 	var copy := shop_details(pane)
 	var description: String = ui.item_description(id)
 	ui.inspect_line(copy, description, UiSkin.TEXT)
@@ -159,6 +152,7 @@ func render_general() -> void:
 	var maximum: int = (mini(entry.quantity, (MarketRules.MAX_MONEY - snapshot.bronze) / entry.unit)
 		if general_selling else MarketRules.max_supply(snapshot, stock, ui.game.content, id))
 	merchant_controls = VBoxContainer.new()
+	merchant_controls.add_theme_constant_override("separation", 4)
 	pane.add_child(merchant_controls)
 	merchant_controls.add_child(UiSkin.label("Quantity", 15, UiSkin.MUTED))
 	var action := "Sell" if general_selling else "Purchase"
@@ -208,7 +202,6 @@ func render_merchant() -> void:
 	var stock := MarketRules.stock(snapshot, ui.game.content, ui.game.time())
 	track_shop(header, stock.window, render_merchant)
 	var deck: GridContainer = ui.navigation.grid(true)
-	deck.cell_size = Vector2(142, 158)
 	deck.stretch_cards = true
 	supply_cards(deck, stock)
 
@@ -377,7 +370,7 @@ func render_equipment_shop(selling: bool) -> void:
 		shop_header("Buy Equipments", ui.service)
 	var refresh := render_equipment_sell if selling else render_equipment_buy
 	shop_mode("Sell Equipment" if selling else "", epoch, refresh)
-	var deck := shop_grid(Vector2(108, 128))
+	var deck := shop_grid()
 	var pane := shop_inspector()
 	if catalog.is_empty():
 		ui.inspect_line(pane, "No eligible equipment to sell." if selling else "No equipment in stock.", UiSkin.TEXT)
@@ -398,12 +391,13 @@ func render_equipment_shop(selling: bool) -> void:
 			ui.click_for.bind(ui.panel, select_offer.bind(key)), true, UiSkin.RARITY[gear.rarity], key == selected, false, lines)
 	var entry: Dictionary = catalog[selected]
 	var gear: Dictionary = entry.gear
-	ui.illustrated_line(pane, Art.gear_art(gear), ui.gear_display_name(gear), "", 46)
+	ui.illustrated_line(pane, Art.gear_art(gear), ui.gear_display_name(gear), "", 38)
 	var details := shop_details(pane)
 	ui.coin_line(details, "Sell price" if selling else "Unit price", entry.unit)
 	ui.inspect_line(details, ("%d available" if selling else "Stock: %d") % entry.quantity, UiSkin.TEXT)
 	ui.gear_details(details, gear, "Merchant")
 	merchant_controls = VBoxContainer.new()
+	merchant_controls.add_theme_constant_override("separation", 4)
 	pane.add_child(merchant_controls)
 	if selling:
 		@warning_ignore("integer_division")
@@ -517,8 +511,7 @@ func sell_panel() -> void:
 		var quote := MarketRules.sale_quote(ui.game.slot, merchant, sale_selection)
 		if not quote.is_empty():
 			ui.coin_line(tools, "%d selected · Total" % quote.count, quote.total)
-	var deck: GridContainer = ui.grid()
-	deck.cell_size = Vector2(143, 151)
+	var deck: GridContainer = ui.navigation.grid(true)
 	deck.stretch_cards = true
 	deck.column_limit = 4
 	for key in catalog:

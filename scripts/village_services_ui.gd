@@ -14,7 +14,6 @@ const Art = preload("res://scripts/rpg_art.gd")
 
 const PanelNavigation = preload("res://scripts/panel_navigation.gd")
 
-const RECIPE_TILE_SIZE := Vector2(142, 158)
 const WEAPON_MATERIAL := "Slime Gel"
 const WEAPON_MATERIAL_COUNT := 4
 
@@ -150,11 +149,8 @@ func service() -> void:
 	padding.add_theme_constant_override("margin_top", 10)
 	region.add_child(padding)
 	var deck := ChoiceGrid.new()
-	deck.cell_size = Vector2(124, 124)
-	deck.gap = 8
+	deck.cell_size = ChoiceGrid.SERVICE_CELL
 	deck.column_limit = 5
-	deck.icon_height = 38
-	deck.content_alignment = BoxContainer.ALIGNMENT_BEGIN
 	padding.add_child(deck)
 	match job:
 		0:
@@ -178,7 +174,6 @@ func recipes() -> void:
 	if recipe_selected.is_empty():
 		recipe_selected = Items.RECIPES.keys().front()
 	var deck := navigation.grid(true)
-	deck.cell_size = RECIPE_TILE_SIZE
 	deck.stretch_cards = true
 	for item in Items.RECIPES:
 		var recipe: Array = Items.RECIPES[item]
@@ -236,7 +231,7 @@ func gear_browser() -> void:
 		navigation.info("You have no equipment in your pack.")
 	else:
 		var chosen: Dictionary = ui.bag.pick(equipment, gear_selection)
-		var deck := navigation.grid()
+		var deck := navigation.grid(true)
 		for piece in equipment:
 			navigation.tile(deck, ui.bag.gear_short_name(piece), Art.gear_art(piece), ui.bag.rarity_name(piece), select_gear_piece.bind(piece.id),
 				true, UiSkin.RARITY[piece.rarity], piece.id == chosen.id)
@@ -318,7 +313,6 @@ func craft_weapon_quote() -> void:
 	var rarity: String = ui.rarity_name(weapon)
 	var tone: Color = UiSkin.RARITY[weapon.rarity]
 	var deck := navigation.grid(true)
-	deck.cell_size = RECIPE_TILE_SIZE
 	navigation.tile(deck, title, icon, rarity, craft_weapon_quote, true, tone, true, false, Economy.CRAFT_WEAPON)
 	var detail := navigation.inspector(title, icon, false, 0.40, 58, true, tone)
 	navigation.inspect_line(detail, rarity, tone)
@@ -388,9 +382,8 @@ func contracts() -> void:
 	var filters := ["All"] + Art.CLASSES
 	navigation.guild_filters(filters, contract_filter, switch_contract_filter, ui.CLASS_ICONS)
 	var deck := navigation.grid()
-	deck.cell_size = Vector2(122, 110)
+	deck.cell_size = ChoiceGrid.PORTRAIT_CELL
 	deck.column_limit = 6
-	deck.icon_height = 57
 	deck.stretch_cards = true
 	for id in recruit_catalog:
 		var job: String = recruit_catalog[id]

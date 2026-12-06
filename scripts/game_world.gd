@@ -11,9 +11,12 @@ const ROOMS = preload("res://assets/village_interiors.png")
 const CHESTS = preload("res://assets/dungeon_chests.png")
 const SIGN_NAMES := ["Home", "General Shop", "Blacksmith", "Alchemist", "Guild Hall", "Enchanter"]
 const COUNTER_SYMBOLS := ["bed", "coin", "hammer", "potion", "book", "rune"]
-const THEMES := [Color("#373b3b"), Color("#39364a"), Color("#4c3d35"), Color("#30404b"), Color("#382f42")]
+const FLOOR_ACCENTS := [Color("#af995d"), Color("#95b391"), Color("#bd7251"), Color("#89b8aa"), Color("#b49aba")]
 const INK := Color("#171d25")
 const PAPER := Color("#ffe4ad")
+const WEARABLE_SIZES := {"Boots": Vector2(15, 8), "Armor": Vector2(19, 15),
+	"Helmet": Vector2(16, 14), "Gloves": Vector2(7, 7), "Shield": Vector2(15, 20),
+	"Weapon": Vector2(22, 22)}
 
 var game
 var ground := Node2D.new()
@@ -87,7 +90,7 @@ func _draw() -> void:
 		draw_channel()
 		var visible := visibility_bounds()
 		effects.render_frost_projectiles(self, game.combat.frost_projectiles, game.active_time, visible, game.revealed)
-		effects.render(self, game.active_time, visible, game.revealed)
+		effects.render(self, game.active_time, visible, game.revealed, game.audio.damage_text)
 	elif game.teleport_until > Time.get_ticks_msec():
 		var t := clampf((game.teleport_until - Time.get_ticks_msec()) / 420.0, 0.0, 1.0)
 		draw_arc(game.pos, 20.0 + 34.0 * (1.0 - t), 0, TAU, 32, Color(ARCANE, t), 4)
@@ -117,11 +120,11 @@ func update_equipment_index(slot: Dictionary) -> void:
 func title_at(text: String, position: Vector2, color: Color = PAPER, size: int = 16) -> void:
 	var font: Font = UiSkin.THEME.default_font
 	var width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
-	draw_string_outline(font, position - Vector2(width * 0.5, 0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, 5, INK)
+	draw_string_outline(font, position - Vector2(width * 0.5, 0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, 3, INK)
 	draw_string(font, position - Vector2(width * 0.5, 0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, color)
 
 func draw_village() -> void:
-	draw_backdrop(Color("#344538"))
+	draw_backdrop(Color("#344538"), Rect2(Vector2.ZERO, game.layout.village_size))
 	draw_texture_rect(VILLAGE, Rect2(Vector2.ZERO, game.layout.village_size), false)
 	for index in game.DOORS.size():
 		title_at(SIGN_NAMES[index], game.DOORS[index] + Vector2(0, -43), PAPER, 13)
@@ -131,26 +134,20 @@ func draw_village() -> void:
 	draw_arc(portal, 12.0, PI, TAU, 18, Color(ARCANE, pulse), 2.0)
 	draw_arc(portal, 16.0, PI, TAU, 20, Color(ARCANE, pulse * 0.55), 1.0)
 
-func draw_backdrop(color: Color) -> void:
-	var extent := get_viewport_rect().size
-	var origin: Vector2 = game.camera.position - extent
-	draw_rect(Rect2(origin, extent * 2), color)
+func draw_backdrop(color: Color, artwork: Rect2) -> void:
+	var visible_world := get_canvas_transform().affine_inverse() * get_viewport_rect()
+	if not artwork.encloses(visible_world):
+		draw_rect(visible_world.grow(1), color)
 
 func draw_interior() -> void:
-	draw_backdrop(Color("#252629"))
+	draw_backdrop(Color("#252629"), Rect2(0, 0, 960, 540))
 	var index: int = game.building
 	var source := Rect2((index % 2) * 480, floori(index / 2.0) * 270, 480, 270)
 	draw_texture_rect_region(ROOMS, Rect2(0, 0, 960, 540), source)
 	var counter: Rect2 = game.layout.counters[index]
 	actor_sprite(Vector2(counter.get_center().x, counter.position.y - 3), Art.NPC_KEYS[index], Vector2.DOWN, motion_frame(Art.IDLE, 1.5), 1.05)
-	var surfaces := [Color("#986e4e"), Color("#8e6950"), Color("#666063"), Color("#68574b"), Color("#835941"), Color("#625171")]
-	var surface: Color = surfaces[index]
-	draw_rect(counter, surface.darkened(0.60))
-	draw_rect(Rect2(counter.position + Vector2(2, 2), counter.size - Vector2(4, 9)), surface)
-	draw_rect(Rect2(counter.position + Vector2(2, 3), Vector2(counter.size.x - 4, 3)), surface.lightened(0.26))
-	for panel_x in range(7, int(counter.size.x) - 10, 21):
-		draw_rect(Rect2(counter.position + Vector2(panel_x, 10), Vector2(16, counter.size.y - 15)), surface.darkened(0.24))
-		draw_rect(Rect2(counter.position + Vector2(panel_x + 4, 13), Vector2(5, 2)), Color("#cca66c"))
+	# The painted counter lip sits in front of the shopkeeper.
+	draw_texture_rect_region(ROOMS, counter, Rect2(source.position + counter.position * 0.5, counter.size * 0.5))
 	draw_texture_rect(counter_icons[index],
 		Rect2(counter.position + Vector2(10, 1), Vector2(22, 22)), false)
 
@@ -188,8 +185,9 @@ func draw_ground() -> void:
 	if game.world != "Dungeon" or game.maze == null:
 		return
 	var floor_index: int = game.slot.raid.floor
-	var base: Color = THEMES[floor_index]
 	var visible_world := visibility_bounds()
+	var inner_arena: Rect2i = game.maze.arena.grow(-1)
+	var seal_tile: Vector2i = game.maze.boss + game.maze.arena_entry_direction * 2
 	ground_torches.clear()
 	for y in range(ground_region.position.y, ground_region.end.y):
 		for x in range(ground_region.position.x, ground_region.end.x):
@@ -198,29 +196,28 @@ func draw_ground() -> void:
 				continue
 			var position := Vector2(tile) * Maze.TILE
 			var arena_tile: bool = game.maze.arena.has_point(tile)
-			var stone := base.lerp(Color("#573f48"), 0.52) if arena_tile else base
-			var pattern := absi(x * 13 + y * 31) % 8
+			var pattern := posmod(x * 13 + y * 31 + x * y, 6)
+			if arena_tile and not inner_arena.has_point(tile):
+				pattern = 6 + (x + y) % 2
 			ground.draw_texture_rect_region(MASONRY, Rect2(position, Vector2.ONE * Maze.TILE),
-				Rect2(pattern * 32, floor_index * 32, 32, 32), Color("#e0b6aa") if arena_tile else Color.WHITE)
+				Rect2(pattern * 32, floor_index * 32, 32, 32))
+			if tile == seal_tile:
+				ground.draw_texture_rect_region(MASONRY, Rect2(position, Vector2.ONE * Maze.TILE),
+					Rect2(320, floor_index * 32, 32, 32))
 			if not game.maze.open.has(tile + Vector2i.UP):
-				ground.draw_rect(Rect2(position, Vector2(32, 8)), base.darkened(0.28))
-				ground.draw_rect(Rect2(position, Vector2(31, 4)), base.lightened(0.23))
-				ground.draw_line(position + Vector2(1, 1), position + Vector2(29, 1), base.lightened(0.36))
+				ground.draw_texture_rect_region(MASONRY, Rect2(position, Vector2.ONE * Maze.TILE),
+					Rect2(256, floor_index * 32, 32, 32))
+				if absi(x * 17 + y * 11) % (13 if arena_tile else 23) == 0:
+					ground_torches.append(position + Vector2(16, 10))
 			if not game.maze.open.has(tile + Vector2i.LEFT):
-				ground.draw_rect(Rect2(position, Vector2(4, 32)), base.darkened(0.35))
-			if absi(x * 31 + y * 53) % 19 == 0:
-				ground.draw_rect(Rect2(position + Vector2(10, 12), Vector2(13, 5)), stone.lightened(0.18))
-			if absi(x * 17 + y * 11) % (13 if arena_tile else 23) == 0 and not game.maze.open.has(tile + Vector2i.UP):
-				ground_torches.append(position + Vector2(16, 10))
+				ground.draw_rect(Rect2(position, Vector2(3, 32)), Color("#17151c66"))
 	for pillar in game.maze.pillars:
 		if not visible_world.has_point(Maze.center_at(pillar)):
 			continue
 		if game.revealed.has(pillar + Vector2i.LEFT) or game.revealed.has(pillar + Vector2i.RIGHT):
 			var foot := Maze.center_at(pillar)
-			ground.draw_rect(Rect2(foot - Vector2(14, 30), Vector2(28, 43)), Color("#241e25"))
-			ground.draw_rect(Rect2(foot - Vector2(10, 29), Vector2(20, 34)), base.lightened(0.33))
-			ground.draw_rect(Rect2(foot - Vector2(11, 30), Vector2(22, 7)), base.lightened(0.50))
-			ground_torches.append(foot + Vector2(0, -18))
+			ground.draw_texture_rect_region(MASONRY, Rect2(foot - Vector2(16, 24), Vector2(32, 40)),
+				Rect2(288, floor_index * 32, 32, 32))
 
 func draw_dungeon() -> void:
 	var floor_index: int = game.slot.raid.floor
@@ -419,19 +416,18 @@ func draw_wearables(position: Vector2, facing: Vector2, pose: int, equipped: Dic
 		"Shield": Vector2(lean - flip * (9.5 if not casting else 6.0), -9.0 - (4.0 if casting else 0.0)),
 		"Weapon": Vector2(flip * (9.0 + side * 2.0) + lean + extension, -14 - (7.0 if casting else 0.0) + step)
 	}
-	for key in ["Boots", "Armor", "Helmet", "Gloves", "Shield", "Weapon"]:
+	var transform := pose_transform(direction, pose, size, position)
+	for key in WEARABLE_SIZES:
 		var icon: String = equipment_index.get(equipped.get(key, ""), "")
 		if icon.is_empty() and key == "Weapon" and needs_weapon:
 			icon = Art.gear_art({"class": job, "slot": "Weapon"})
 		if icon.is_empty():
 			continue
-		var extent: Vector2 = {"Boots": Vector2(15, 8), "Helmet": Vector2(16, 14),
-			"Armor": Vector2(19, 15), "Gloves": Vector2(7, 7), "Shield": Vector2(15, 20),
-			"Weapon": Vector2(22, 22)}[key]
+		var extent: Vector2 = WEARABLE_SIZES[key]
 		var angle := 0.0
 		if key == "Weapon" and strike:
 			angle = float({13: -62, 14: -18, 3: 26, 15: 68, 16: 82}.get(pose, 0)) * PI / 180.0
-		var origin := (pose_transform(direction, pose, size, position) * Vector2(anchors[key])).round()
+		var origin := (transform * Vector2(anchors[key])).round()
 		canvas.draw_set_transform(origin, angle * flip + angle_offset, Vector2(flip, 1.0))
 		canvas.draw_texture_rect(Art.icon(icon), Rect2(extent * size * -0.5, extent * size), false,
 			Color(1, 1, 1, 0.72) if direction == 2 else Color.WHITE)

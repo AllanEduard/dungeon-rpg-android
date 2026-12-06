@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Loot = preload("res://scripts/loot_rates.gd")
+const RaidLoot = preload("res://scripts/raid_loot.gd")
 var summon_reward_assigned := false
 
 const Expeditions = preload("res://scripts/expeditions.gd")
@@ -92,14 +93,18 @@ func clear_floor() -> void:
 func refresh_active_enemies() -> void:
 	next_activation = game.active_time + ACTIVE_REFRESH
 	var locations: Array[Vector2] = [game.pos]
+	var bounds := Rect2(game.pos, Vector2.ZERO)
 	for entry in game.slot.contracts:
 		if entry.down <= 0.0 and party.has(entry.id):
 			locations.append(party[entry.id].pos)
+			bounds = bounds.expand(party[entry.id].pos)
+	# Rect2 excludes the far edge; keep exact-radius targets for the distance check.
+	bounds = bounds.grow(ACTIVE_RADIUS + 1.0)
 	for enemy in active_enemies:
 		enemy.active = false
 	active_enemies.clear()
 	for enemy in game.enemies:
-		if enemy.boss and not boss_engaged:
+		if not bounds.has_point(enemy.pos) or (enemy.boss and not boss_engaged):
 			enemy.wind = 0.0
 			continue
 		for location in locations:
@@ -450,20 +455,21 @@ func action(name: String) -> void:
 func potion(id: String, actor: Dictionary, requested: String = "") -> bool:
 	if game.world != "Dungeon" or game.save_blocked or game.active_time < actor.potion:
 		return false
-	var next: Dictionary = game.slot.duplicate(true)
-	var target := next if id.is_empty() else contract(next, id)
+	var target: Dictionary = game.slot if id.is_empty() else contract(game.slot, id)
 	if target.is_empty() or target.get("down", 0.0) > 0.0:
 		return false
-	var maximum := Rules.max_hp(next)
+	var maximum := Rules.max_hp(game.slot)
 	for item in Items.HEALING:
 		if not requested.is_empty() and item != requested:
 			continue
 		if target.hp >= maximum and (item != Items.SUPERIOR or requested.is_empty()):
 			continue
-		if id != "" and item == "Small Healing Potion" and next.items.get(item, 0) <= 1:
+		var reserved := 1 if not id.is_empty() and item == "Small Healing Potion" else 0
+		if game.slot.items.get(item, 0) <= reserved:
 			continue
-		if not Rules.use(next, item):
-			continue
+		var next: Dictionary = game.slot.duplicate(true)
+		target = next if id.is_empty() else contract(next, id)
+		Rules.use(next, item)
 		var old: float = target.hp
 		target.hp = minf(maximum, target.hp + maximum * Items.DEFINITIONS[item].heal)
 		if not game.commit(next):
@@ -635,22 +641,19 @@ func execute(id: String, actor: Dictionary, job: String, position: Vector2, inde
 	if radius > 0.0:
 		hit_area(center, radius, raw, id, critical, allow_boss)
 		return true
-	var landed := false
-	var targets: Array = game.enemies.duplicate()
-	for enemy in targets:
-		if game.world != "Dungeon" or game.save_blocked:
-			break
-		if enemy.boss and not allow_boss:
-			continue
-		var hit: bool = enemy == target
-		if skill == "Piercing Arrow":
-			var line_end: Vector2 = position + position.direction_to(target.pos) * (reach + 65.0)
-			hit = hit or (Geometry2D.get_closest_point_to_segment(enemy.pos, position, line_end).distance_to(enemy.pos) < 22.0
-				and game.maze.visible(position, enemy.pos))
-		if hit:
-			hit_enemy(enemy, raw, id, critical)
-			landed = true
-	if not landed and skill == "Attack" and id.is_empty():
+	if skill == "Piercing Arrow":
+		var line_end: Vector2 = position + position.direction_to(target.pos) * (reach + 65.0)
+		for enemy in game.enemies.duplicate():
+			if game.world != "Dungeon" or game.save_blocked:
+				break
+			if enemy.boss and not allow_boss:
+				continue
+			if is_same(enemy, target) or (Geometry2D.get_closest_point_to_segment(enemy.pos, position, line_end).distance_to(enemy.pos) < 22.0
+					and game.maze.visible(position, enemy.pos)):
+				hit_enemy(enemy, raw, id, critical)
+	elif not target.is_empty():
+		hit_enemy(target, raw, id, critical)
+	elif skill == "Attack" and id.is_empty():
 		game.view.push_fx("Miss", position, position + game.facing * 24.0, 0.0, "Miss")
 	return true
 
@@ -838,12 +841,14 @@ func hit_enemy(enemy: Dictionary, raw: float, source: String = "", critical: boo
 	Rules.achievement(next, "First Kill")
 	var material_chance := Loot.BOSS_MATERIAL if enemy.boss else (Loot.MINION_MATERIAL if minion else Loot.REGULAR_MATERIAL)
 	var gear_chance := Loot.BOSS_GEAR if enemy.boss else (Loot.MINION_GEAR if minion else Loot.REGULAR_GEAR)
+	var loot_source := RaidLoot.BOSS if enemy.boss else RaidLoot.MONSTERS
 	if not enemy.reinforcement and Loot.rolls(material_chance, game.rng):
 		Rules.add(raid.materials, enemy.material, 1)
+		RaidLoot.record_item(raid, loot_source, enemy.material)
 	if enemy.role == "guardian":
 		award_raid_gear(next, scale, str(enemy.id), game.rng, "guaranteed")
 	elif not enemy.reinforcement and Loot.rolls(gear_chance, game.rng):
-		award_raid_gear(next, scale, str(enemy.id), game.rng, "default" if enemy.boss or minion else "regular")
+		award_raid_gear(next, scale, str(enemy.id), game.rng, "default" if enemy.boss or minion else "regular", loot_source)
 	GuildRules.advance(next, "Kills")
 	if scale > 1.0:
 		GuildRules.advance(next, "Corruption")
@@ -857,7 +862,7 @@ func hit_enemy(enemy: Dictionary, raw: float, source: String = "", critical: boo
 	complete_kill(next, enemy, scale)
 
 func award_raid_gear(next: Dictionary, scale: float, source: String,
-		rng: RandomNumberGenerator, table: String = "default") -> void:
+		rng: RandomNumberGenerator, table: String = "default", loot_source: String = RaidLoot.MONSTERS) -> void:
 	var raid: Dictionary = next.raid
 	var required: int = raid.floor + 1 + raid.difficulty
 	while rng.randf() < 0.18:
@@ -873,8 +878,10 @@ func award_raid_gear(next: Dictionary, scale: float, source: String,
 	var rarity := Loot.rarity(weights, boost, rng)
 	var gear_id := "%s-%d-%s" % [raid.id, raid.floor, source]
 	var gear := MarketRules.roll_gear(rng, required, rarity, next["class"], gear_id)
-	if MarketRules.award_gear(next, gear) and rarity == 5:
-		Rules.achievement(next, "Mythic Find")
+	if MarketRules.award_gear(next, gear):
+		RaidLoot.record_gear(raid, loot_source, gear)
+		if rarity == 5:
+			Rules.achievement(next, "Mythic Find")
 
 func remove_enemy(enemy: Dictionary) -> void:
 	enemy.alive = false
@@ -958,15 +965,18 @@ func tick(delta: float, moved: bool) -> void:
 	tick_frost_projectiles(delta)
 	if game.world != "Dungeon" or game.save_blocked:
 		return
-	var ids := PackedStringArray()
-	for companion in game.slot.contracts:
-		if party.has(companion.id):
-			ids.append(companion.id)
-	for id in ids:
-		var companion := contract(game.slot, id)
+	# A heal, kill or down can replace the save snapshot mid-tick.
+	var roster: Array = game.slot.contracts
+	for entry in roster:
+		var id: String = entry.id
+		if not party.has(id):
+			continue
+		var companion: Dictionary = entry if is_same(roster, game.slot.contracts) else contract(game.slot, id)
 		if not companion.is_empty() and companion.down <= 0.0:
+			var before_poison: Dictionary = game.slot
 			tick_poison(id, party[id])
-			companion = contract(game.slot, id)
+			if not is_same(before_poison, game.slot):
+				companion = contract(game.slot, id)
 			if companion.get("down", 1.0) <= 0.0 and not game.save_blocked:
 				ally_tick(companion, delta)
 		if game.world != "Dungeon" or game.save_blocked:
@@ -1278,19 +1288,24 @@ func retreat_location(origin: Vector2, regroup: Vector2) -> Vector2:
 	var best := origin
 	var best_score := -INF
 	for direction in Maze.DIRECTIONS:
+		var straight := true
 		for distance in range(1, 5):
 			var tile: Vector2i = start + direction * distance
 			if not game.maze.open.has(tile):
+				straight = false
 				continue
-			var route: Array[Vector2i] = game.maze.grid.get_id_path(start, tile)
-			if route.is_empty() or route.size() > 7:
-				continue
+			# An unobstructed cardinal run is already a shortest path.
+			var path_size := distance + 1
+			if not straight:
+				path_size = game.maze.grid.get_id_path(start, tile).size()
+				if path_size == 0 or path_size > 7:
+					continue
 			var exits := 0
 			for exit in Maze.DIRECTIONS:
 				if game.maze.open.has(tile + exit):
 					exits += 1
 			var location := Maze.center_at(tile)
-			var score := -location.distance_to(regroup) * 0.3 - route.size() * 4.0 + exits * 9.0
+			var score := -location.distance_to(regroup) * 0.3 - path_size * 4.0 + exits * 9.0
 			for enemy in active_enemies:
 				var gap: float = location.distance_to(enemy.pos)
 				score -= maxf(0.0, 152.0 - gap)

@@ -68,10 +68,11 @@ func open_panel(heading: String, compact_extent: Vector2 = Vector2.ZERO) -> void
 	frame.draw.connect(func(): UiSkin.corners(frame, UiSkin.GOLD.darkened(0.17)))
 	compact_size = compact_extent
 	fit_panel()
+	panel.minimum_size_changed.connect(fit_panel, CONNECT_DEFERRED)
 
 	stack = VBoxContainer.new()
 	stack.mouse_filter = Control.MOUSE_FILTER_PASS
-	stack.add_theme_constant_override("separation", 11)
+	stack.add_theme_constant_override("separation", 7)
 	panel.add_child(stack)
 	shell_title = UiSkin.title(heading)
 	shell_title.add_theme_font_size_override("font_size", 27)
@@ -80,18 +81,18 @@ func open_panel(heading: String, compact_extent: Vector2 = Vector2.ZERO) -> void
 	body = HBoxContainer.new()
 	body.mouse_filter = Control.MOUSE_FILTER_PASS
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	body.add_theme_constant_override("separation", 14)
+	body.add_theme_constant_override("separation", 9)
 	stack.add_child(body)
 	scroll = scroll_list(body)
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rows = VBoxContainer.new()
 	rows.mouse_filter = Control.MOUSE_FILTER_PASS
 	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rows.add_theme_constant_override("separation", 12)
+	rows.add_theme_constant_override("separation", 8)
 	scroll.add_child(rows)
 	footer = HBoxContainer.new()
 	footer.mouse_filter = Control.MOUSE_FILTER_PASS
-	footer.add_theme_constant_override("separation", 10)
+	footer.add_theme_constant_override("separation", 6)
 	stack.add_child(footer)
 	feedback = UiSkin.label("", 14, UiSkin.GOLD)
 	feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -153,10 +154,10 @@ func refresh_wallet() -> void:
 
 func open_page(heading: String, exit: Callable) -> HBoxContainer:
 	open_panel(heading)
-	panel.add_theme_stylebox_override("panel", UiSkin.inset(Color("#141419"), UiSkin.LINE, 12))
+	panel.add_theme_stylebox_override("panel", UiSkin.inset(Color("#141419"), UiSkin.LINE, 8))
 	fit_panel()
 	stack.add_theme_constant_override("separation", 7)
-	body.add_theme_constant_override("separation", 10)
+	body.add_theme_constant_override("separation", 7)
 	rows.add_theme_constant_override("separation", 6)
 	header_exit(exit, "Close " + heading)
 	modal_back = exit
@@ -267,7 +268,7 @@ func tile(deck: GridContainer, label: String, icon_id: String, caption: String, 
 func top_row(parent: VBoxContainer = null) -> HBoxContainer:
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_PASS
-	row.add_theme_constant_override("separation", 8)
+	row.add_theme_constant_override("separation", 5)
 	if parent == null:
 		stack.add_child(row)
 		stack.move_child(row, body.get_index())
@@ -310,8 +311,11 @@ func illustrated_line(parent: Container, icon: String, heading: String, descript
 	copy.add_theme_constant_override("separation", 3)
 	line.add_child(copy)
 	if not heading.is_empty():
-		copy.add_child(UiSkin.title(heading, 17))
-	inspect_line(copy, description, UiSkin.TEXT)
+		var title_label := UiSkin.title(heading, 17)
+		title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		copy.add_child(title_label)
+	if not description.is_empty():
+		inspect_line(copy, description, UiSkin.TEXT)
 
 func value_line(parent: Container, icon: String, label: String, value: String, tone: Color = UiSkin.TEXT, font_size: int = 15) -> void:
 	var line := HBoxContainer.new()
@@ -351,16 +355,22 @@ func inspector(title_value: String, icon_id: String = "", portrait: bool = false
 	detail_pane.mouse_filter = Control.MOUSE_FILTER_STOP
 	detail_fraction = width_fraction
 	detail_pane.custom_minimum_size.x = clampf((panel.size.x - 54) * width_fraction, 232, 445)
-	detail_pane.add_theme_stylebox_override("panel", UiSkin.inset(UiSkin.RECESSED, accent.darkened(0.47)))
+	detail_pane.add_theme_stylebox_override("panel", UiSkin.inset(UiSkin.RECESSED, accent.darkened(0.47), 8 if fixed_actions else 12))
 	body.add_child(detail_pane)
 	var interior := VBoxContainer.new()
 	interior.mouse_filter = Control.MOUSE_FILTER_PASS
 	detail_pane.add_child(interior)
-	var detail_scroll := scroll_list(interior)
 	var column := VBoxContainer.new()
 	column.mouse_filter = Control.MOUSE_FILTER_PASS
 	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	detail_scroll.add_child(column)
+	if fixed_actions:
+		interior.add_theme_constant_override("separation", 4)
+		column.add_theme_constant_override("separation", 3)
+		column.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		interior.add_child(column)
+		art_size = mini(art_size, 38)
+	else:
+		scroll_list(interior).add_child(column)
 	var heading := HBoxContainer.new()
 	heading.mouse_filter = Control.MOUSE_FILTER_PASS
 	column.add_child(heading)
@@ -378,11 +388,12 @@ func inspector(title_value: String, icon_id: String = "", portrait: bool = false
 	if header_status != null:
 		header_status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		heading.add_child(header_status)
-	column.add_child(HSeparator.new())
+	if not fixed_actions:
+		column.add_child(HSeparator.new())
 	if fixed_actions:
 		detail_action_row = VBoxContainer.new()
 		detail_action_row.mouse_filter = Control.MOUSE_FILTER_PASS
-		detail_action_row.add_theme_constant_override("separation", 6)
+		detail_action_row.add_theme_constant_override("separation", 3)
 		interior.add_child(detail_action_row)
 	return column
 
@@ -501,6 +512,7 @@ func guild_card(parent: Container, label: String, action: Callable, accent: Colo
 	UiSkin.button_styles(card, accent, selected)
 	parent.add_child(card)
 	var column := VBoxContainer.new()
+	column.name = "CardContent"
 	column.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_DISABLED
 	card.add_child(column)
 	column.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -509,9 +521,14 @@ func guild_card(parent: Container, label: String, action: Callable, accent: Colo
 	column.offset_top = 8
 	column.offset_bottom = -8
 	column.add_theme_constant_override("separation", 3)
-	column.minimum_size_changed.connect(func():
-		card.custom_minimum_size.y = maxf(48.0, column.get_combined_minimum_size().y + 16.0))
-	card.custom_minimum_size.y = column.get_combined_minimum_size().y + 16.0
+	if parent is ChoiceGrid:
+		card.custom_minimum_size = parent.cell_size
+		column.minimum_size_changed.connect(parent.queue_card_height_update)
+		parent.queue_card_height_update()
+	else:
+		column.minimum_size_changed.connect(func():
+			card.custom_minimum_size.y = maxf(48.0, column.get_combined_minimum_size().y + 16.0))
+		card.custom_minimum_size.y = column.get_combined_minimum_size().y + 16.0
 	return column
 
 func progress_meter(value: int, maximum: int, tone: Color = MOSS) -> ProgressBar:

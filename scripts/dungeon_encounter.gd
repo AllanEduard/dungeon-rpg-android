@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Rules = preload("res://scripts/rules.gd")
+const RaidLoot = preload("res://scripts/raid_loot.gd")
 const Maze = preload("res://scripts/maze.gd")
 const CHANCE := 0.30
 const KINDS := ["Guarded Treasure", "Cursed Altar", "Abandoned Supply Cache"]
@@ -110,13 +111,14 @@ func claim() -> void:
 	if kind == "Abandoned Supply Cache":
 		reward = SUPPLIES[raid.floor]
 		Rules.add(candidate.items, reward, 1)
+		RaidLoot.record_item(raid, RaidLoot.ENCOUNTERS, reward)
 	else:
 		var altar := kind == "Cursed Altar"
 		var coins: int = (14 if altar else 10) + raid.floor * 5
 		raid.coins += coins
 		reward = "coins"
 		amount = coins
-	game.combat.award_raid_gear(candidate, game.combat.multiplier(), "encounter", reward_rng, "guaranteed")
+	game.combat.award_raid_gear(candidate, game.combat.multiplier(), "encounter", reward_rng, "guaranteed", RaidLoot.ENCOUNTERS)
 	reward += " and gear"
 	if game.commit(candidate):
 		game.audio.play_sound("loot")

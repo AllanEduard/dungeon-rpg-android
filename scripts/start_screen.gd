@@ -39,7 +39,7 @@ func fit() -> void:
 		return
 	var safe: Rect2 = ui.safe_viewport()
 	if page == "menu":
-		body.size = Vector2(minf(458, safe.size.x - 32), minf(504, safe.size.y - 22))
+		body.size = Vector2(minf(416, safe.size.x - 32), minf(440, safe.size.y - 22))
 		body.position = (safe.get_center() - body.size * 0.5).round()
 	else:
 		body.size = safe.size
@@ -81,7 +81,7 @@ func show_menu() -> void:
 	logo.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	column.add_child(logo)
 	var actions := VBoxContainer.new()
-	actions.custom_minimum_size.x = 236
+	actions.custom_minimum_size.x = 200
 	actions.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	actions.add_theme_constant_override("separation", 5)
 	column.add_child(actions)

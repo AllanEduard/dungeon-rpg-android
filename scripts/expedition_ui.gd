@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Expeditions = preload("res://scripts/expeditions.gd")
+const RaidLoot = preload("res://scripts/raid_loot.gd")
 const Items = preload("res://scripts/consumables.gd")
 const Rules = preload("res://scripts/rules.gd")
 const UiSkin = preload("res://scripts/ui_skin.gd")
@@ -36,40 +37,60 @@ func dungeon_gate() -> void:
 	var left: int = maxi(0, ui.game.slot.available_at - ui.game.time())
 	navigation.option("Back", navigation.close_panel)
 	navigation.button_on(navigation.footer, "Manage expedition", open_party.bind(dungeon_gate))
-	navigation.button_on(navigation.footer, "Review departure" if left == 0 else "Resets in %ds" % left, confirm_expedition, left == 0, true)
+	navigation.button_on(navigation.footer, "Review departure" if left == 0 else "Resets in %ds" % left,
+		confirm_expedition.bind(dungeon_gate), left == 0, true)
 
 func review_descent() -> void:
 	var raid: Dictionary = ui.game.slot.raid
-	if raid.is_empty() or not raid.cleared or raid.floor >= 4:
+	if raid.is_empty() or not raid.cleared:
 		return
+	var final_floor: bool = raid.floor == 4
 	navigation.open_panel("Floor %d cleared" % (raid.floor + 1))
 	var seconds := floori(raid.total + raid.elapsed)
 	navigation.inspect_line(navigation.rows, "%02d:%02d elapsed · %d deployed parties" % [floori(seconds / 60.0), seconds % 60, raid.groups.size()])
-	navigation.inspect_line(navigation.rows, "Enemies grow stronger on the next floor.")
+	if not final_floor:
+		navigation.inspect_line(navigation.rows, "Enemies grow stronger on the next floor.")
 	navigation.inspect_line(navigation.rows, "Return scrolls  %d · Phoenix feathers  %d" % [ui.game.slot.items.get(Items.RETURN, 0), ui.game.slot.items.get(Items.FEATHER, 0)])
+	navigation.rows.add_child(UiSkin.title("Floor loot", 19))
+	var acquired := RaidLoot.current_floor(raid)
+	if acquired.is_empty():
+		navigation.info("No items or equipment acquired on this floor.")
+	for source in RaidLoot.SOURCES:
+		if acquired.has(source):
+			show_loot(acquired[source], source)
 	navigation.option("Back", navigation.close_panel)
 	navigation.button_on(navigation.footer, "Review status", ui.character.open_profile.bind(review_descent))
-	navigation.button_on(navigation.footer, "Descend to Floor %d" % (raid.floor + 2), func():
-		navigation.close_panel()
-		ui.game.change_floor(), true, true)
+	if final_floor:
+		navigation.button_on(navigation.footer, "Exit dungeon", ui.game.finish_raid.bind("Clear"), true, true)
+	else:
+		navigation.button_on(navigation.footer, "Descend to Floor %d" % (raid.floor + 2), func():
+			navigation.close_panel()
+			ui.game.change_floor(), true, true)
 
-func confirm_expedition() -> void:
+func show_loot(loot: Dictionary, heading: String) -> void:
+	var section := navigation.inset_column(navigation.rows)
+	section.add_child(UiSkin.title(heading, 17))
+	var items: Dictionary = loot.get("items", {})
+	var names := items.keys()
+	names.sort()
+	for item in names:
+		navigation.value_line(section, Art.item_icon(item), item, "x%d" % items[item], UiSkin.TEXT, 14)
+	for gear in loot.get("gear", []):
+		navigation.value_line(section, Art.gear_art(gear), ui.gear_display_name(gear),
+			"%s · Lv %d" % [ui.rarity_name(gear), gear.required], UiSkin.TEXT, 14)
+
+func confirm_expedition(origin: Callable) -> void:
 	navigation.open_panel("Confirm expedition")
 	var plan := Expeditions.plan(ui.game.slot)
 	var size := 1 + Expeditions.deployed(plan).size()
 	navigation.inspect_line(navigation.rows, "%s  ·  %d deployed" % [ui.game.content.difficulties[ui.game.slot.difficulty], size], UiSkin.GOLD)
 	if size > 1:
 		navigation.info("Larger expeditions face more enemies and stronger bosses. Your deployment size stays fixed for all five floors.")
+	var cards := party_grid()
 	for id in plan:
 		var group: Dictionary = plan[id]
-		var sheet := navigation.inset_column(navigation.rows)
-		sheet.add_child(UiSkin.title(group.name, 17))
-		var roster := PackedStringArray(group.members)
-		if id == Expeditions.MAIN:
-			roster.insert(0, "You")
-		navigation.inspect_line(sheet, "%s · %d deployed" % ["Player-led" if id == Expeditions.MAIN else "Leader: " + str(group.get("leader", "")), roster.size()])
-		navigation.inspect_line(sheet, ", ".join(roster))
-	navigation.option("Back", dungeon_gate)
+		party_card(cards, id, group.members, group.leader, true, false)
+	navigation.option("Back", origin)
 	navigation.button_on(navigation.footer, "Depart for dungeon", ui.game.raid_entry, ui.game.time() >= ui.game.slot.available_at, true)
 
 func set_difficulty(index: int) -> void:
@@ -176,7 +197,7 @@ func show_map(origin: Callable = Callable()) -> void:
 func map_marker(map: Control, at: Vector2, value: String, color: Color) -> void:
 	map.draw_circle(at, 10.0, UiSkin.RECESSED)
 	map.draw_circle(at, 8.5, color)
-	map.draw_string(UiSkin.THEME.default_font, at + Vector2(-8, 4), value, HORIZONTAL_ALIGNMENT_CENTER, 16, 12, UiSkin.RECESSED)
+	map.draw_string(UiSkin.THEME.default_font, at + Vector2(-8, 3), value, HORIZONTAL_ALIGNMENT_CENTER, 16, 12, UiSkin.RECESSED)
 
 func living_members(ids: Array) -> int:
 	return ids.filter(func(id): return Expeditions.available(ui.game.slot, id)).size()
@@ -210,34 +231,66 @@ func party_management() -> void:
 		expedition_return = ui.village.contracts
 	navigation.open_panel("Expedition Management")
 	var plan := Expeditions.plan(ui.game.slot)
-	var count := Expeditions.deployed(plan).size()
+	var count := 1 + Expeditions.deployed(plan).size()
 	var overview := navigation.top_row()
 	overview.add_child(UiSkin.image(Art.icon("guild_party"), 28, 28))
-	overview.add_child(UiSkin.label("Companions %d  ·  Entrants %d / %d (includes you)  ·  Reserve %d" % [
-		ui.game.slot.contracts.size(), count + 1, Expeditions.MAX_PARTIES * Expeditions.PARTY_SIZE, ui.game.slot.contracts.size() - count], 16, UiSkin.GOLD))
+	overview.add_child(UiSkin.label("Expedition party %d/%d · Expedition members %d/%d" % [
+		plan.size(), Expeditions.MAX_PARTIES, count, Expeditions.MAX_PARTIES * Expeditions.PARTY_SIZE], 16, UiSkin.GOLD))
+	var cards := party_grid()
+	for id in [Expeditions.MAIN] + ui.game.slot.expedition_parties.keys():
+		var members: Array = ui.game.slot.party_assignments[id]
+		var leader: String = ui.game.slot.expedition_parties.get(id, {}).get("leader", "")
+		party_card(cards, id, members, leader, plan.has(id), true)
+	var side := navigation.inspector("Dungeon difficulty", "door", false, 0.34, 36)
+	var modes: Array = ui.game.content.difficulties.slice(0, ui.game.slot.unlocked + 1)
+	navigation.dropdown(side, modes, ui.game.content.difficulties[ui.game.slot.difficulty], set_difficulty_by_name, 150)
+	navigation.inspect_line(side, "Expedition scaling · %d deployed" % count, UiSkin.GOLD)
+	var factors := Expeditions.factors(count)
+	for pair in [["Monster count", factors.x], ["Monster health", factors.y], ["Monster damage", factors.z], ["Boss health", factors.w]]:
+		navigation.inspect_line(side, "%s   x%.2f" % pair)
+	navigation.option("Back", expedition_return)
+	navigation.button_on(navigation.footer, "New party", party_name_dialog.bind(""))
+	navigation.button_on(navigation.footer, "Roster", expedition_roster)
+	if ui.game.world == "Village" and ui.game.pos.distance_to(ui.game.GATE) < 56:
+		var left: int = maxi(0, ui.game.slot.available_at - ui.game.time())
+		navigation.button_on(navigation.footer, "Review departure" if left == 0 else "Resets in %ds" % left,
+			confirm_expedition.bind(party_management), left == 0, true)
+
+func party_grid() -> GridContainer:
 	var cards := GridContainer.new()
 	cards.columns = 2
 	cards.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cards.add_theme_constant_override("h_separation", 12)
 	cards.add_theme_constant_override("v_separation", 12)
 	navigation.rows.add_child(cards)
-	for id in [Expeditions.MAIN] + ui.game.slot.expedition_parties.keys():
-		var members: Array = ui.game.slot.party_assignments[id]
-		var main: bool = id == Expeditions.MAIN
-		var group: Dictionary = ui.game.slot.expedition_parties.get(id, {})
-		var sheet := navigation.inset_column(cards, UiSkin.RECESSED, 0.0, 8.0)
-		var title_text := Expeditions.party_name(ui.game.slot, id)
-		var occupancy := members.size() + int(main)
-		var title_row := HBoxContainer.new()
-		title_row.mouse_filter = Control.MOUSE_FILTER_PASS
-		sheet.add_child(title_row)
+	return cards
+
+func party_card(cards: GridContainer, id: String, members: Array, leader: String, ready: bool, editable: bool) -> void:
+	var main := id == Expeditions.MAIN
+	var sheet := navigation.inset_column(cards, UiSkin.RECESSED, 0.0, 8.0)
+	var title_text := Expeditions.party_name(ui.game.slot, id)
+	var icon := Art.icon("crown" if main else "banner")
+	var title_row := HBoxContainer.new()
+	title_row.mouse_filter = Control.MOUSE_FILTER_PASS
+	sheet.add_child(title_row)
+	if editable:
 		var manage := navigation.button_on(title_row, title_text, edit_party.bind(id))
 		manage.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		manage.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		manage.custom_minimum_size.x = 0
 		manage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		manage.icon = Art.icon("crown" if main else "banner")
+		manage.icon = icon
 		manage.add_theme_constant_override("icon_max_width", 20)
+	else:
+		title_row.custom_minimum_size.y = UiSkin.TOUCH_HEIGHT
+		var emblem := UiSkin.image(icon, 20, 20)
+		emblem.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		title_row.add_child(emblem)
+		var title := UiSkin.title(title_text, 17)
+		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		title_row.add_child(title)
+	if editable and can_rename_party():
 		var pencil := navigation.button_on(title_row, "", party_name_dialog.bind(id))
 		pencil.icon = EDIT_ICON
 		pencil.add_theme_constant_override("icon_max_width", 21)
@@ -245,33 +298,27 @@ func party_management() -> void:
 		pencil.custom_minimum_size.x = UiSkin.TOUCH_HEIGHT
 		pencil.tooltip_text = "Rename %s" % title_text
 		pencil.accessibility_name = pencil.tooltip_text
-		var line := HBoxContainer.new()
-		line.mouse_filter = Control.MOUSE_FILTER_PASS
-		sheet.add_child(line)
-		if main:
-			line.add_child(UiSkin.image(Art.portrait(ui.game.slot["class"]), 38, 39))
-		for member in members:
-			var entry: Dictionary = ui.game.combat.contract(ui.game.slot, member)
-			var portrait := UiSkin.image(Art.portrait(ui.village.companion_portrait_key(entry.id, entry["class"])), 38, 39)
-			portrait.accessibility_name = "%s, %s" % [entry.id, entry["class"]]
-			line.add_child(portrait)
-		var label: String = "Player-led" if main else ("Leader · " + group.leader if not group.leader.is_empty() else "No leader assigned")
-		navigation.inspect_line(sheet, "%d / %d members  ·  %s" % [occupancy, Expeditions.PARTY_SIZE, "Ready" if plan.has(id) else "Reserve"],
-			UiSkin.GOOD if plan.has(id) else UiSkin.MUTED)
-		navigation.inspect_line(sheet, label)
-	var side := navigation.inspector("Dungeon difficulty", "door", false, 0.34, 36)
-	var modes: Array = ui.game.content.difficulties.slice(0, ui.game.slot.unlocked + 1)
-	navigation.dropdown(side, modes, ui.game.content.difficulties[ui.game.slot.difficulty], set_difficulty_by_name, 150)
-	navigation.inspect_line(side, "Expedition scaling · %d deployed" % (count + 1), UiSkin.GOLD)
-	var factors := Expeditions.factors(count + 1)
-	for pair in [["Monster count", factors.x], ["Monster health", factors.y], ["Monster damage", factors.z], ["Boss health", factors.w]]:
-		navigation.inspect_line(side, "%s   ×%.2f" % pair)
-	navigation.option("Back", expedition_return)
-	navigation.button_on(navigation.footer, "New party", party_name_dialog.bind(""))
-	navigation.button_on(navigation.footer, "Roster", expedition_roster)
-	if ui.game.world == "Village" and ui.game.pos.distance_to(ui.game.GATE) < 56:
-		var left: int = maxi(0, ui.game.slot.available_at - ui.game.time())
-		navigation.button_on(navigation.footer, "Review departure" if left == 0 else "Resets in %ds" % left, confirm_expedition, left == 0, true)
+	var line := HBoxContainer.new()
+	line.mouse_filter = Control.MOUSE_FILTER_PASS
+	line.custom_minimum_size.y = 38
+	sheet.add_child(line)
+	if main:
+		leader = ui.game.slot.get("name", "Adventurer")
+		var portrait := UiSkin.image(Art.portrait(ui.game.slot["class"]), 38, 39)
+		portrait.accessibility_name = "%s, %s" % [leader, ui.game.slot["class"]]
+		line.add_child(portrait)
+	for member in members:
+		var entry: Dictionary = ui.game.combat.contract(ui.game.slot, member)
+		var portrait := UiSkin.image(Art.portrait(ui.village.companion_portrait_key(entry.id, entry["class"])), 38, 39)
+		portrait.accessibility_name = "%s, %s" % [entry.id, entry["class"]]
+		line.add_child(portrait)
+	var occupancy := members.size() + int(main)
+	navigation.inspect_line(sheet, "%d / %d members  ·  %s" % [occupancy, Expeditions.PARTY_SIZE, "Ready" if ready else "Reserve"],
+		UiSkin.GOOD if ready else UiSkin.MUTED)
+	navigation.inspect_line(sheet, "Leader: " + leader if not leader.is_empty() else "No leader assigned")
+
+func can_rename_party() -> bool:
+	return ui.game.world == "Interior" and ui.game.building == 4 and ui.game.slot.raid.is_empty()
 
 func set_difficulty_by_name(difficulty: String) -> void:
 	var next: Dictionary = ui.game.slot.duplicate(true)
@@ -305,6 +352,8 @@ func edit_party(id: String) -> void:
 
 func party_name_dialog(id: String) -> void:
 	var creating := id.is_empty()
+	if not creating and not can_rename_party():
+		return
 	var dialog := navigation.open_dialog("New expedition party" if creating else "Rename Party")
 	if dialog == null:
 		return
@@ -331,6 +380,8 @@ func party_name_dialog(id: String) -> void:
 		status_label.add_theme_color_override("font_color", UiSkin.MUTED))
 
 func save_party_name(id: String, value: String, status_label: Label) -> void:
+	if not id.is_empty() and not can_rename_party():
+		return
 	var problem := Expeditions.name_problem(ui.game.slot, id, value)
 	if not problem.is_empty():
 		status_label.text = problem
@@ -421,7 +472,7 @@ func roster_header(section: VBoxContainer, title_text: String, icon: String, cou
 
 func roster_grid(section: VBoxContainer) -> GridContainer:
 	var deck := ChoiceGrid.new()
-	deck.cell_size = Vector2(128, 116)
+	deck.cell_size = ChoiceGrid.PORTRAIT_CELL
 	deck.column_limit = Expeditions.PARTY_SIZE
 	deck.stretch_cards = true
 	section.add_child(deck)

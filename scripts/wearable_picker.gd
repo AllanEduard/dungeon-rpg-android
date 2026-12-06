@@ -14,8 +14,7 @@ var smith := false
 var companion := ""
 var back := Callable()
 var order := "Rarity"
-var selected: Array[String] = ["", ""]
-var target_panel := 0
+var selected := ""
 var grid: GridContainer
 var tiles := {}
 var cards: Array[PanelContainer] = []
@@ -27,10 +26,7 @@ func open(interface, slot: String, id: String, exit: Callable, upgrade: bool = f
 	companion = member
 	back = exit
 	order = "Rarity"
-	target_panel = 0
-	selected = [id, ""]
-	if not smith and id.is_empty():
-		selected[0] = equipped_id()
+	selected = equipped_id() if not smith and id.is_empty() else id
 	render()
 
 func equipped_id() -> String:
@@ -41,8 +37,7 @@ func equipped_id() -> String:
 func switch_category(value: String) -> void:
 	if category != value:
 		category = value
-		selected = ["", ""]
-		target_panel = 0
+		selected = ""
 		render()
 		ui.scroll.set_deferred("scroll_vertical", 0)
 
@@ -54,9 +49,10 @@ func change_order(value: String) -> void:
 func render() -> void:
 	var heading := "%s Advancement" % category if smith else Equipment.category_name(category)
 	ui.navigation.open_page(heading, back)
+	ui.body.add_theme_constant_override("separation", 6)
 	if smith:
 		ui.navigation.add_wallet()
-		ui.navigation.sidebar(Equipment.CATEGORIES, category, switch_category, 105)
+		ui.navigation.sidebar(Equipment.CATEGORIES, category, switch_category, 94)
 	ui.scroll.size_flags_stretch_ratio = 1.30 if not smith else 1.05
 	var toolbar: HBoxContainer = ui.navigation.top_row(ui.rows)
 	var title := UiSkin.title(Equipment.category_name(category) if smith else "Equipment inventory", 17)
@@ -69,26 +65,33 @@ func render() -> void:
 	toolbar.add_child(count)
 	ui.dropdown(toolbar, Equipment.SORT_OPTIONS, order, change_order, 110)
 	grid = ChoiceGrid.new()
-	grid.column_limit = 4
-	grid.gap = 6
-	grid.cell_size = Vector2(60, 60) if smith else Vector2(76, 76)
+	ui.scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	grid.column_viewport = ui.scroll
+	grid.column_limit = 6 if smith else 4
+	grid.cell_size = ChoiceGrid.ICON_CELL
 	ui.rows.add_child(grid)
+	var comparison := HBoxContainer.new()
+	comparison.add_theme_constant_override("separation", 6)
+	comparison.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	comparison.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	ui.body.add_child(comparison)
 	cards.clear()
 	for index in 2:
 		var card := PanelContainer.new()
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.custom_minimum_size.x = 209
-		ui.body.add_child(card)
+		card.custom_minimum_size.x = 198
+		comparison.add_child(card)
 		cards.append(card)
 	build_tiles()
 	refresh()
 
 func choose(id: String) -> void:
-	if smith and id == selected[1 - target_panel]:
-		target_panel = 1 - target_panel
-	else:
-		selected[target_panel] = id
-	refresh()
+	if selected == id:
+		return
+	var previous := selected
+	selected = id
+	update_tiles([previous, id])
+	render_card(0, find_piece(ui.game.slot, id), equipped_id())
 
 func find_piece(snapshot: Dictionary, id: String) -> Dictionary:
 	for piece in snapshot.gear + snapshot.overflow:
@@ -110,70 +113,65 @@ func build_tiles() -> void:
 	if pieces.is_empty():
 		grid.add_child(UiSkin.label("No equipment available.", 15, UiSkin.MUTED))
 
-func update_tiles() -> void:
+func update_tiles(changed: Array = []) -> void:
 	var snapshot: Dictionary = ui.game.slot
 	var equipped := equipped_id()
 	for piece in Equipment.owned(snapshot, category):
-		var tile: Button = tiles[piece.id]
-		var badge := ""
-		if smith and piece.id in selected:
-			badge = "A" if piece.id == selected[0] else "B"
-		if piece.id in snapshot.equipped.values() or Market.companion_equipped(snapshot, piece.id):
-			badge += (" · " if not badge.is_empty() else "") + "E"
-		if Market.sale_locked(piece):
-			badge += (" · " if not badge.is_empty() else "") + "L"
-		var tone: Color = UiSkin.RARITY[piece.rarity]
-		UiSkin.button_styles(tile, tone, piece.id in selected)
-		if piece.id in selected:
-			tile.add_theme_stylebox_override("normal", UiSkin.box(tone.darkened(0.78), UiSkin.GOLD, 6, 3))
-		tile.get_node("Status").text = badge
-		tile.accessibility_name = ui.gear_display_name(piece)
-		if piece.id == equipped:
-			tile.accessibility_name += ", Equipped"
-		if Market.sale_locked(piece):
-			tile.accessibility_name += ", Locked"
-		tile.tooltip_text = tile.accessibility_name
+		if changed.is_empty() or piece.id in changed:
+			update_tile(snapshot, piece, equipped)
+
+func update_tile(snapshot: Dictionary, piece: Dictionary, equipped: String) -> void:
+	var tile: Button = tiles[piece.id]
+	var badge := ""
+	if piece.id in snapshot.equipped.values() or Market.companion_equipped(snapshot, piece.id):
+		badge += (" · " if not badge.is_empty() else "") + "E"
+	if Market.sale_locked(piece):
+		badge += (" · " if not badge.is_empty() else "") + "L"
+	var tone: Color = UiSkin.RARITY[piece.rarity]
+	UiSkin.button_styles(tile, tone, piece.id == selected)
+	if piece.id == selected:
+		tile.add_theme_stylebox_override("normal", UiSkin.box(tone.darkened(0.78), UiSkin.GOLD, 6, 3))
+	tile.get_node("Status").text = badge
+	tile.accessibility_name = ui.gear_display_name(piece)
+	if piece.id == equipped:
+		tile.accessibility_name += ", Equipped"
+	if Market.sale_locked(piece):
+		tile.accessibility_name += ", Locked"
+	tile.tooltip_text = tile.accessibility_name
 
 func refresh() -> void:
 	var snapshot: Dictionary = ui.game.slot
 	var equipped := equipped_id()
 	update_tiles()
-	render_card(0, find_piece(snapshot, selected[0]), equipped)
-	render_card(1, find_piece(snapshot, selected[1] if smith else equipped), equipped)
+	render_card(0, find_piece(snapshot, selected), equipped)
+	render_card(1, find_piece(snapshot, equipped), equipped)
 
 func render_card(index: int, piece: Dictionary, equipped: String) -> void:
 	var card := cards[index]
 	for child in card.get_children():
 		card.remove_child(child)
 		child.queue_free()
-	var active := index == target_panel
+	var active := index == 0
 	var empty := piece.is_empty()
 	var tone: Color = UiSkin.MUTED if empty else UiSkin.RARITY[piece.rarity]
-	card.add_theme_stylebox_override("panel", UiSkin.inset(UiSkin.PANEL, UiSkin.GOLD if active else UiSkin.LINE, 8))
+	card.add_theme_stylebox_override("panel", UiSkin.inset(UiSkin.PANEL, UiSkin.GOLD if active else UiSkin.LINE, 6))
 	var stack := VBoxContainer.new()
-	stack.add_theme_constant_override("separation", 5)
+	stack.add_theme_constant_override("separation", 4)
 	card.add_child(stack)
-	if smith:
-		var heading: Button = ui.button_on(stack, "Selected Equipment " + ["A", "B"][index], set_target.bind(index), true, active)
-		heading.custom_minimum_size = Vector2(0, 38)
-		heading.add_theme_font_size_override("font_size", 15)
-	else:
-		stack.add_child(UiSkin.label("Selected Equipment" if index == 0 else "Equipped Equipment", 17, UiSkin.MUTED))
+	stack.add_child(UiSkin.label("Selected Equipment" if active else "Equipped Equipment", 17, UiSkin.MUTED))
 	if empty:
-		stack.add_child(UiSkin.label("Select an item" if smith or index == 0 else "Empty slot", 15, UiSkin.MUTED))
+		stack.add_child(UiSkin.label("Select an item" if active else "Empty slot", 15, UiSkin.MUTED))
 	else:
 		var head := HBoxContainer.new()
+		head.add_theme_constant_override("separation", 5)
 		stack.add_child(head)
-		head.add_child(UiSkin.image(Art.icon(Art.gear_art(piece)), 60, 51))
-		var identity := VBoxContainer.new()
-		identity.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		head.add_child(identity)
+		head.add_child(UiSkin.image(Art.icon(Art.gear_art(piece)), 36, 32))
 		var name := UiSkin.label(ui.gear_display_name(piece).trim_suffix(" +%d" % piece.upgrade) if piece.upgrade else ui.gear_display_name(piece), 17)
-		name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		name.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		name.tooltip_text = name.text
-		identity.add_child(name)
-		identity.add_child(UiSkin.label(ui.rarity_name(piece), 15, tone))
-		identity.add_child(UiSkin.label("+%d Advancement" % piece.upgrade, 15, UiSkin.GOLD))
+		head.add_child(name)
 		var lock := Button.new()
 		lock.custom_minimum_size = Vector2(38, 44)
 		lock.action_mode = BaseButton.ACTION_MODE_BUTTON_RELEASE
@@ -184,13 +182,20 @@ func render_card(index: int, piece: Dictionary, equipped: String) -> void:
 		lock.tooltip_text = lock.accessibility_name
 		lock.draw.connect(draw_lock.bind(lock, locked, tone))
 		lock.pressed.connect(ui.click_for.bind(ui.panel, change_lock.bind(piece.id)))
+		var metadata := HBoxContainer.new()
+		metadata.add_theme_constant_override("separation", 5)
+		stack.add_child(metadata)
+		var rarity := UiSkin.label(ui.rarity_name(piece), 15, tone)
+		rarity.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		metadata.add_child(rarity)
+		metadata.add_child(UiSkin.label("+%d Advancement" % piece.upgrade, 15, UiSkin.GOLD))
 		UiSkin.equipment_stats(stack, piece, ui.ATTRIBUTES[Equipment.PRIMARY[piece.slot]])
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	stack.add_child(spacer)
-	if smith:
+	if smith and (active or not empty):
 		build_smith_actions(stack, piece)
-	else:
+	elif not smith:
 		var problem := equip_problem(ui.game.slot, piece)
 		if index == 0 and not problem.is_empty() and not empty:
 			var reason := UiSkin.label(problem, 14, UiSkin.MUTED)
@@ -199,10 +204,6 @@ func render_card(index: int, piece: Dictionary, equipped: String) -> void:
 		var worn: bool = not empty and piece.id == equipped
 		ui.button_on(stack, "Unequip" if index == 0 and worn else ("Equipped" if index == 1 else "Equip"),
 			equip.bind(piece.get("id", ""), worn), index == 0 and problem.is_empty(), index == 0)
-
-func set_target(index: int) -> void:
-	target_panel = index
-	refresh()
 
 func equip_problem(snapshot: Dictionary, piece: Dictionary) -> String:
 	if piece.is_empty() or not snapshot.gear.has(piece):

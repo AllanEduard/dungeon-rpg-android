@@ -67,6 +67,7 @@ func _init(seed_value: int, floor_index: int, party_size: int = 1) -> void:
 			var radius := 3 if center == entrance or rng.randf() < 0.17 else 2
 			room_radii[center] = radius
 			carve(Rect2i(center - Vector2i.ONE * radius, Vector2i.ONE * (radius * 2 + 1)))
+			carve_floor_room(center, radius, floor_index, (x + y) % 2 == 0)
 	for index in range(4):
 		var cell := Vector2i(rng.randi_range(0, COLUMNS - 2), rng.randi_range(0, ROWS - 2))
 		var direction: Vector2i = DIRECTIONS[rng.randi_range(0, 1)]
@@ -114,6 +115,35 @@ func carve(bounds: Rect2i) -> void:
 		for x in range(bounds.position.x, bounds.end.x):
 			open[Vector2i(x, y)] = true
 
+func carve_floor_room(center: Vector2i, radius: int, floor_index: int, horizontal: bool) -> void:
+	# Keep the original spawn area and passages clear inside every room.
+	var axis := Vector2i.RIGHT if horizontal else Vector2i.DOWN
+	var side := Vector2i(axis.y, axis.x)
+	match floor_index:
+		0: # A collapsed side chamber in the goblin ruins.
+			carve(Rect2i(center + axis * (radius + 1) - Vector2i.ONE, Vector2i(3, 3)))
+		1: # Rounded burrows widen in all four directions.
+			for direction in DIRECTIONS:
+				var edge: Vector2i = center + direction * (radius + 1)
+				var tangent := Vector2i(direction.y, direction.x)
+				for step in range(1 - radius, radius):
+					open[edge + tangent * step] = true
+		2: # Long rectangular barracks.
+			for end in [-1, 1]:
+				for depth in [1, 2]:
+					for offset in range(-radius, radius + 1):
+						open[center + axis * end * (radius + depth) + side * offset] = true
+		3: # Narrow prospecting galleries at opposite corners.
+			for end in [-1, 1]:
+				var mouth: Vector2i = center + (axis + side) * radius * end
+				for depth in [1, 2]:
+					open[mouth + axis * depth * end] = true
+					open[mouth + axis * depth * end - side * end] = true
+		4: # Four transepts give the sanctuary a cruciform plan.
+			for direction in DIRECTIONS:
+				var arm: Vector2i = center + direction * (radius + 1)
+				carve(Rect2i(arm - Vector2i.ONE, Vector2i(3, 3)))
+
 func _carve_connection(a: Vector2i, b: Vector2i) -> void:
 	var direction := (b - a).sign()
 	var width := Vector2i(-direction.y, direction.x)
@@ -154,10 +184,16 @@ static func center_at(tile: Vector2i) -> Vector2:
 	return Vector2(tile) * TILE + Vector2.ONE * (TILE * 0.5)
 
 func can_stand(position: Vector2) -> bool:
-	for offset in [Vector2(-7, -7), Vector2(7, -7), Vector2(7, 7), Vector2(-7, 7)]:
-		if not open.has(tile_at(position + offset)):
-			return false
-	return true
+	var first := tile_at(position - Vector2(7, 7))
+	var last := tile_at(position + Vector2(7, 7))
+	if not open.has(first):
+		return false
+	if first == last:
+		return true
+	if not open.has(last):
+		return false
+	return first.x == last.x or first.y == last.y or (
+		open.has(Vector2i(last.x, first.y)) and open.has(Vector2i(first.x, last.y)))
 
 func visible(from: Vector2, target: Vector2) -> bool:
 	var segments := maxi(1, ceili(from.distance_to(target) / 12.0))

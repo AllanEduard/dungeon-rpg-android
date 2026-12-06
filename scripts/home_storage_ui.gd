@@ -75,7 +75,7 @@ func storage() -> void:
 		column.add_child(UiSkin.label("Only supplies and materials can be deposited.", 15, UiSkin.MUTED))
 	var deck := ChoiceGrid.new()
 	deck.column_limit = 7
-	deck.cell_size = Vector2(108, 108)
+	deck.cell_size = ChoiceGrid.STORAGE_CELL
 	deck.gap = 9
 	ui.rows.add_child(deck)
 	var snapshot: Dictionary = ui.game.slot

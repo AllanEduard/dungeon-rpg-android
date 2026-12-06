@@ -105,8 +105,26 @@ static func portrait(id: String) -> AtlasTexture:
 
 static func icon(id: String) -> AtlasTexture:
 	if not icon_cache.has(id):
-		icon_cache[id] = make_icon(id)
+		var texture := make_icon(id)
+		if texture.atlas in [ITEMS, SUPPLIES, EQUIPMENT]:
+			center_icon(texture)
+		icon_cache[id] = texture
 	return icon_cache[id]
+
+static var icon_images := {}
+
+static func center_icon(texture: AtlasTexture) -> void:
+	if not icon_images.has(texture.atlas):
+		icon_images[texture.atlas] = texture.atlas.get_image()
+	var sheet: Image = icon_images[texture.atlas]
+	if sheet == null:
+		return
+	var frame := Rect2i(texture.region)
+	var bounds := sheet.get_region(frame).get_used_rect()
+	if bounds.has_area():
+		var padding := Vector2(frame.size - bounds.size)
+		texture.region = Rect2(frame.position + bounds.position, bounds.size)
+		texture.margin = Rect2((padding * 0.5).floor(), padding)
 
 static func make_icon(id: String) -> AtlasTexture:
 	if id.begins_with("combat:"):

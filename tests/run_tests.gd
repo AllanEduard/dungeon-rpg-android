@@ -4,6 +4,7 @@ const Expeditions = preload("res://scripts/expeditions.gd")
 const Economy = preload("res://scripts/economy.gd")
 const Items = preload("res://scripts/consumables.gd")
 const Encounter = preload("res://scripts/dungeon_encounter.gd")
+const RaidLoot = preload("res://scripts/raid_loot.gd")
 
 const Achievements = preload("res://scripts/achievements.gd")
 const AchievementRules = preload("res://scripts/achievement_rules.gd")
@@ -93,13 +94,26 @@ func test_saves() -> void:
 	check(store.write(legacy), "Write pre-tierless fixture")
 	var old_bytes := FileAccess.get_file_as_bytes(folder.path_join("slot-2.sav"))
 	Migration.migrate(legacy)
-	check(store.backup_wearable_migration(legacy) and
+	check(store.write(legacy) and
 		FileAccess.get_file_as_bytes(folder.path_join("slot-2.sav.pre-tierless")) == old_bytes,
 		"Migration archives the exact original save bytes")
 	check(store.write(legacy) and store.read(2).wearable_version == Migration.VERSION
 		and store.backup_wearable_migration(legacy)
 		and FileAccess.get_file_as_bytes(folder.path_join("slot-2.sav.pre-tierless")) == old_bytes,
 		"Save round trip leaves the pre-migration archive recoverable")
+
+	var older := store.read(3)
+	older.wearable_version = 1
+	check(store.write(older) and store.write(older), "Stage both generations of an older character")
+	var third_path := folder.path_join("slot-3.sav")
+	var backup_bytes := FileAccess.get_file_as_bytes(third_path + ".bak")
+	file = FileAccess.open(third_path, FileAccess.WRITE)
+	file.store_string("corrupted")
+	file.close()
+	var restored := store.read(3)
+	Migration.migrate(restored)
+	check(store.write(restored) and FileAccess.get_file_as_bytes(third_path + ".pre-tierless") == backup_bytes
+		and store.read(3).wearable_version == Migration.VERSION, "A migration write archives the valid backup when the primary is corrupt")
 
 func test_raids() -> void:
 	var slot := Rules.new_slot(1, "Cleric", 1000)
@@ -274,12 +288,23 @@ func test_supply_prices(content: Dictionary) -> void:
 	check(MarketRules.supply_stock(MarketRules.stock(wallet, content, 3600), item) == 20, "Shop refresh restores full stock")
 
 func test_maps() -> void:
+	# Sample room edges away from the entrance's east and south corridors.
+	var profiles := {}
 	for floor_index in range(5):
 		for seed_value in range(100):
 			var maze := Maze.new(seed_value, floor_index)
+			if seed_value == 0:
+				var outline := ""
+				for y in range(-5, 6):
+					for x in range(-5, 6):
+						if (x > 3 and absi(y) <= 1) or (y > 3 and absi(x) <= 1):
+							continue
+						outline += "1" if maze.open.has(maze.entrance + Vector2i(x, y)) else "0"
+				profiles[outline] = true
 			var from_entrance := maze.grid.get_id_path(maze.entrance, maze.boss)
 			var to_stairs := maze.grid.get_id_path(maze.boss, maze.stairs)
 			check(not from_entrance.is_empty() and not to_stairs.is_empty() and maze.rooms.size() == Maze.ROOMS, "Connected seed %d floor %d" % [seed_value, floor_index + 1])
+	check(profiles.size() == 5, "Each boss floor has a distinct room footprint")
 
 func test_scene() -> void:
 	var game = load("res://scenes/game.tscn").instantiate()
@@ -335,6 +360,8 @@ func test_scene() -> void:
 	var gear_before_chest: int = game.slot.gear.size() + game.slot.overflow.size()
 	game.interact()
 	var first_chest: Dictionary = game.saves.read(1).raid
+	check(RaidLoot.current_floor(first_chest).get(RaidLoot.CHESTS, {}).get("gear", []).size() == 1,
+		"Chest equipment is logged in the saved floor reward")
 	check(first_chest.coins == Economy.chest_coins(0) and first_chest.materials.is_empty() and game.slot.gear.size() + game.slot.overflow.size() == gear_before_chest + 1, "Chest persists its coin and guaranteed equipment reward")
 	check(game.pos in game.opened_chests and game.pos not in game.chests, "Opened chest remains visible after it stops being interactable")
 	game.interact()
@@ -351,11 +378,16 @@ func test_scene() -> void:
 		boss.ratio = 0.0001
 		game.combat.action("Attack")
 		game.active_time += 1.0
+		var floor_loot := RaidLoot.current_floor(game.slot.raid)
+		check(floor_loot.get(RaidLoot.BOSS, {}).get("items", {}).get(boss.material, 0) == 1
+			and floor_loot.has(RaidLoot.CHESTS) == (index == 0), "Each floor logs its own boss material and chest drops")
 		if index < 4:
 			check(game.slot.raid.cleared and game.enemies.find(boss) < 0, "Combat awards boss loot once")
 			game.pos = Maze.center_at(game.maze.stairs)
 			game.interact()
-			check(game.slot.raid.floor == index, "Stairs wait for confirmation")
+			var loot_labels: Array = game.ui.rows.find_children("*", "Label", true, false).map(func(label): return label.text)
+			check(game.slot.raid.floor == index and loot_labels.has("Floor loot") and loot_labels.has(boss.material)
+				and loot_labels.has("Chests") == (index == 0), "Stairs review shows loot from the current floor")
 			panel_button(game.ui.panel, "Descend to Floor %d" % (index + 2)).pressed.emit()
 			check(game.world == "Dungeon" and game.slot.raid.floor == index + 1, "Interact advances one floor")
 		else:
@@ -363,9 +395,16 @@ func test_scene() -> void:
 			game.pos = Maze.center_at(game.maze.stairs)
 			check(game.interaction_target().get("action") == "clear_exit", "Final exit available after boss")
 			game.interact()
+			check(game.ui.heading_text == "Floor 5 cleared" and game.world == "Dungeon", "Final exit reviews Floor 5 loot before leaving")
+			panel_button(game.ui.footer, "Exit dungeon").pressed.emit()
 	check(game.world == "Village" and game.slot.raid.is_empty() and game.slot.last_result.outcome == "Clear" and game.slot.unlocked == 1 and game.slot.gear.size() >= 2, "Final reward, mode unlock and village teleport")
 	var committed: Dictionary = game.saves.read(1)
 	check(committed.raid.is_empty() and committed.last_result.id == game.slot.last_result.id, "Final clear persisted before teleport")
+	var acquired: Dictionary = committed.last_result.loot
+	var raid_labels: Array = game.ui.rows.find_children("*", "Label", true, false).map(func(label): return label.text)
+	check(acquired.items.values().reduce(func(total, quantity): return total + quantity, 0) == 5
+		and acquired.gear.size() == game.slot.gear.size() + game.slot.overflow.size() - gear_before_chest
+		and raid_labels.has("Items and equipment acquired"), "Raid summary shows all five floors of saved items and equipment")
 	game.select_slot(2, "Mage")
 	game.raid_entry()
 	game.slot.raid.coins = 101
@@ -641,6 +680,7 @@ func test_profile_and_hotbar(game) -> void:
 	await process_frame
 	await process_frame
 	var cards: Array = game.ui.wearable_picker.grid.get_children()
+	await check_fixed_details(game, game.ui.wearable_picker.cards[1])
 	check(cards.size() == 61 and cards.any(func(card): return card.accessibility_name.contains("Equipped")), "Shield picker has every owned shield, equipped state, and no weapon")
 	var viewport: Rect2 = game.ui.scroll.get_global_rect()
 	var original_revision: int = game.slot.revision
@@ -650,8 +690,10 @@ func test_profile_and_hotbar(game) -> void:
 	# Start directly on the first card to catch release-to-select regressions.
 	var previous_emulation := Input.emulate_touch_from_mouse
 	Input.emulate_touch_from_mouse = true # Match the touch-capable Android display path in headless tests.
-	await drag_touch(first, first - Vector2(0, 90))
-	check(game.ui.scroll.scroll_vertical > 0 and game.slot.revision == original_revision and game.ui.heading_text == "Shield",
+	var initial_selection: String = game.ui.wearable_picker.selected
+	await drag_touch(first, scroll_end)
+	check(game.ui.scroll.scroll_vertical > 0 and game.slot.revision == original_revision
+		and game.ui.heading_text == "Shield" and game.ui.wearable_picker.selected == initial_selection,
 		"Injected touch drag from a gear card scrolls without selecting or saving")
 	for _swipe in 8:
 		await drag_touch(scroll_start, scroll_end)
@@ -663,9 +705,14 @@ func test_profile_and_hotbar(game) -> void:
 		await drag_touch(scroll_end, scroll_start)
 	check(game.ui.scroll.scroll_vertical <= 1, "Reverse touch swipes reach the first card")
 	Input.emulate_touch_from_mouse = previous_emulation
-	game.ui.browse_profile_slot("Shield", locked.id)
+	var picker = game.ui.wearable_picker
+	var equipped_card: Control = picker.cards[1].get_child(0)
+	picker.tiles[locked.id].pressed.emit()
 	check(panel_button(game.ui.panel, "Equip").disabled, "Wrong level locks equip")
-	game.ui.browse_profile_slot("Shield", better.id)
+	picker.tiles[better.id].pressed.emit()
+	check(picker.selected == better.id and picker.cards[1].get_child(0) == equipped_card
+		and "Equipped" in picker.tiles[shield.id].accessibility_name,
+		"Selecting another shield preserves the equipped comparison card and its badge")
 	var equip := panel_button(game.ui.panel, "Equip")
 	equip.pressed.emit()
 	check(game.slot.equipped.Shield == better.id and game.saves.read(1).equipped.Shield == better.id
@@ -703,6 +750,7 @@ func test_profile_and_hotbar(game) -> void:
 	game.ui.back()
 	game.ui.choose_bag_tab("Inventory")
 	game.ui.select_bag_item("Medium Healing Potion")
+	await check_fixed_details(game, game.ui.navigation.detail_pane)
 	panel_button(game.ui.panel, "Assign to hotbar").pressed.emit()
 	var assignments: Array = game.ui.rows.find_children("*", "Button", true, false)
 	assignments.back().pressed.emit()
@@ -710,6 +758,10 @@ func test_profile_and_hotbar(game) -> void:
 		"Inventory assignment persists without copying or consuming a stack")
 	game.ui.close_panel()
 	game.raid_entry()
+	game.ui.inventory()
+	game.ui.select_bag_item("Medium Healing Potion")
+	await check_fixed_details(game, game.ui.navigation.detail_pane)
+	game.ui.close_panel()
 	game.slot.hp = 50
 	game.ui.refresh()
 	await process_frame
@@ -756,10 +808,12 @@ func test_current_merchant(game) -> void:
 	check(game.ui.heading_text == "Buy Potions" and cards.size() == 9 and first.accessibility_name.contains("20 in stock"),
 		"Buy Potions opens from the Alchemist and displays nine complete stock labels")
 	check(wallet_beside_close(game.ui.panel), "Buy Potions shows the wallet beside X")
+	check_price_cards(cards, "Potion shop")
 	await tap_touch(cards[3].get_global_rect().get_center())
 	check(game.ui.merchant_selected == Items.SUPERIOR and game.ui.total_currency.accessibility_name == "2 gold, 5 bronze", "Touch selection shows exact Superior price")
 	check(panel_button(game.ui.panel, "Healing") == null, "Supplies omit category filters")
 	game.ui.select_offer("Medium Healing Potion")
+	await check_fixed_details(game, game.ui.navigation.detail_pane)
 	var origin: PanelContainer = game.ui.panel
 	var epoch: int = game.ui.merchant_epoch
 	var before: int = game.slot.items.get("Medium Healing Potion", 0)
@@ -775,6 +829,7 @@ func test_current_merchant(game) -> void:
 	game.slot.items.erase("Venom Sac")
 	find_action(game.ui.panel, "Brew Potions").pressed.emit()
 	find_action(game.ui.rows, Items.ELIXIR).pressed.emit()
+	await check_fixed_details(game, game.ui.navigation.detail_pane)
 	var brew := panel_button(game.ui.navigation.detail_action_row, "Brew ×1")
 	check(game.ui.heading_text == "Brew Potions" and game.ui.rows.find_children("*", "Button", true, false).size() == Items.RECIPES.size()
 		and brew != null and brew.disabled, "Brewing inspects a selected recipe in the same screen and blocks missing ingredients")
@@ -810,6 +865,7 @@ func test_general_shop(game) -> void:
 	var shop = game.ui.merchant_screen
 	check(game.ui.heading_text == "General Shop" and not shop.general_selling, "General Shop enters Buy through the counter")
 	game.ui.select_offer("Medium Healing Potion")
+	await check_fixed_details(game, shop.merchant_controls.get_parent())
 	var unit: int = game.content.items["Medium Healing Potion"]
 	var before: int = game.slot.items.get("Medium Healing Potion", 0)
 	var origin: PanelContainer = game.ui.panel
@@ -887,6 +943,8 @@ func test_equipment_shop(game) -> void:
 	var before: int = game.slot.bronze
 	check(game.ui.heading_text == "Buy Equipments" and game.ui.panel.get_global_rect() == game.ui.view_safe and shop.merchant_selected == first.id
 		and game.ui.purchase_button.text == "Purchase", "Blacksmith opens the shared fullscreen shop")
+	await check_fixed_details(game, shop.merchant_controls.get_parent())
+	check_price_cards(game.ui.rows.find_children("*", "Button", true, false), "Equipment shop")
 	var wallet := game.ui.stack.get_child(0).get_child(1) as HBoxContainer
 	check(wallet != null and wallet.accessibility_name.contains("gold")
 		and "Sell Materials" not in label_texts(game.ui.panel), "Blacksmith Buy shows the wallet without a sell shortcut")
@@ -957,6 +1015,7 @@ func test_equipment_shop(game) -> void:
 	var matching_tile := find_action(game.ui.rows, rare.name)
 	check(matching_tile.accessibility_name.contains("x2 available"), "Gear groups exclude equipped copies and different stats")
 	matching_tile.pressed.emit()
+	await check_fixed_details(game, shop.merchant_controls.get_parent())
 	var controls: Node = game.ui.purchase_button.get_parent()
 	check(controls.get_children() == [shop.quantity_minus, shop.quantity_label,
 		shop.quantity_plus, shop.quantity_max, game.ui.purchase_button] and shop.merchant_amount == 1,
@@ -1144,6 +1203,9 @@ func test_encounters(game) -> void:
 			var supply: String = Encounter.SUPPLIES[raid.floor]
 			check(raid.coins == before.raid.coins and after.items[supply] == before.items.get(supply, 0) + 1,
 				"Cache supplies one usable item without granting coins")
+			var rewards: Dictionary = RaidLoot.current_floor(raid).get(RaidLoot.ENCOUNTERS, {})
+			check(rewards.get("items", {}).get(supply, 0) == 1 and rewards.get("gear", []).size() == 1,
+				"The cache item and gear both appear in the acquired loot")
 		game.finish_raid("Defeat")
 		game.ui.close_panel()
 
@@ -1195,7 +1257,7 @@ func test_presentation(game) -> void:
 	var fixture: Dictionary = original.duplicate(true)
 	var seeded := RandomNumberGenerator.new()
 	seeded.seed = 412
-	for index in range(39):
+	for index in range(75):
 		var gear := MarketRules.roll_gear(seeded, 1 + index % 4, index % 6, "Warrior", "layout-%02d" % index)
 		fixture.gear.append(gear)
 	for index in range(70):
@@ -1220,6 +1282,19 @@ func test_presentation(game) -> void:
 	await process_frame
 	check(game.ui.panel.get_global_rect() == game.ui.view_safe, "Inventory matches the Pause screen bounds")
 	await check_long_list(game, "Equipment")
+	check(game.ui.shell_title.get_theme_font_size("font_size") == 27
+		and game.ui.shell_title.get_parent().get_node("HeaderClose").size.y >= 48,
+		"Pack heading uses its original text size and keeps the close touch target")
+	for sheet in [Art.ITEMS, Art.SUPPLIES, Art.EQUIPMENT, Art.COMBAT_ICONS, Art.GUILD_ICONS]:
+		var source: Image = sheet.get_image()
+		check(source != null and source.detect_alpha() == Image.ALPHA_BIT,
+			"Pixel icons have solid edges and transparent backgrounds: " + sheet.resource_path)
+	for id in ["gear:sword:0", "gear:helmet:5", "heal_small", "heal_superior", "ear", "venom"]:
+		var icon := Art.icon(id)
+		var visible_center := icon.margin.position + icon.region.size * 0.5
+		check(icon.get_size() == Vector2.ONE * Art.ICON_SIZE
+			and visible_center.distance_to(Vector2.ONE * Art.ICON_SIZE * 0.5) <= 0.71,
+			"Icon artwork is centered within its tile: " + id)
 	var start: Vector2 = game.pos
 	var stick := InputEventScreenTouch.new()
 	stick.index = 1
@@ -1336,6 +1411,7 @@ func test_presentation(game) -> void:
 	find_action(game.ui.panel, "Enchant Gear").pressed.emit()
 	await process_frame
 	var detail: Control = game.ui.navigation.detail_pane
+	await check_fixed_details(game, detail)
 	var statuses := detail.find_children("*", "Label", true, false).filter(func(label): return label.text == "Equipped")
 	check(statuses.size() == 1 and statuses[0].get_parent().get_child(-1) == statuses[0]
 		and label_texts(statuses[0].get_parent()) == [game.ui.gear_display_name(equipped), "Equipped"],
@@ -1365,8 +1441,43 @@ func test_presentation(game) -> void:
 		sprite_rows[region.position.y] = true
 		check(Art.region(id, 3, 6).end.x <= Art.ACTORS.get_width() and region.end.y <= Art.ACTORS.get_height(), "Packed pose dimensions for " + id)
 	check(sprite_rows.size() == Art.CLASSES.size() + Art.NPC_KEYS.size() + Art.SPECIES.size(), "Every class, villager, and species has a distinct atlas row")
+	for atlas in [Art.ACTORS, Art.COMPANION_ATLAS]:
+		var image: Image = atlas.get_image()
+		var rows := Art.COMPANION_ROWS.size() if atlas == Art.COMPANION_ATLAS else int(Art.region(Art.SPECIES[0]).position.y / Art.SIZE)
+		for row in rows:
+			var frames := image.get_region(Rect2i(0, row * Art.SIZE, image.get_width(), Art.SIZE))
+			check(frames.detect_alpha() == Image.ALPHA_BIT, "Character frames have crisp pixel edges: %s row %d" % [atlas.resource_path, row])
 	game.slot = original
 	game.ui.close_panel()
+
+func check_price_cards(cards: Array, screen: String) -> void:
+	var first: Button = cards.front()
+	var icon_offset: float = first.get_node("CardContent/Icon").get_global_rect().position.y - first.global_position.y
+	var price_offset: float = first.get_node("CardContent/Price").get_global_rect().end.y - first.global_position.y
+	check(cards.all(func(card):
+		var icon: Control = card.get_node("CardContent/Icon")
+		var price: Control = card.get_node("CardContent/Price")
+		return (absf(card.size.x - first.size.x) <= 1 and card.size.y == first.size.y
+			and card.get_global_rect().encloses(price.get_global_rect())
+			and is_equal_approx(icon.global_position.y - card.global_position.y, icon_offset)
+			and is_equal_approx(price.get_global_rect().end.y - card.global_position.y, price_offset))),
+		screen + " uses equal cards with aligned icons and contained prices")
+
+func check_fixed_details(game, pane: Control) -> void:
+	var original: Rect2 = game.ui.view_safe
+	game.ui.view_safe = Rect2(70, 22, 773, 480)
+	game.ui.fit_panel()
+	await process_frame
+	await process_frame
+	var bounds := pane.get_global_rect()
+	var visible_details := pane.find_children("*", "Control", true, false).all(func(control):
+		return not control.is_visible_in_tree() or bounds.encloses(control.get_global_rect()))
+	check(game.ui.view_safe.encloses(bounds) and visible_details
+		and pane.find_children("*", "ScrollContainer", true, false).is_empty(),
+		game.ui.heading_text + " shows all detail text and controls inside the narrow safe area")
+	game.ui.view_safe = original
+	game.ui.fit_panel()
+	await process_frame
 
 func check_long_list(game, screen_name: String) -> void:
 	var scroll: ScrollContainer = game.ui.scroll
@@ -1416,6 +1527,17 @@ func test_world_services(game) -> void:
 	for index in game.layout.interiors.size():
 		game.building = index
 		check(game.can_stand(game.EXIT) and game.can_stand(game.NPC + Vector2(0, 24)), "Interior exit and dialogue approach remain walkable")
+		var paths := AStarGrid2D.new()
+		paths.region = Rect2i(Vector2i((game.layout.room_bounds.position / 10).floor()),
+			Vector2i((game.layout.room_bounds.size / 10).ceil()) + Vector2i.ONE)
+		paths.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_NEVER
+		paths.update()
+		for y in range(paths.region.position.y, paths.region.end.y):
+			for x in range(paths.region.position.x, paths.region.end.x):
+				paths.set_point_solid(Vector2i(x, y), not game.can_stand(Vector2(x, y) * 10))
+		var approach := Vector2i(((game.NPC + Vector2(0, 24)) / 10).round())
+		check(not paths.get_id_path(Vector2i((game.EXIT / 10).round()), approach).is_empty(),
+			"Room furnishings leave a route between the exit and service counter: %d" % index)
 		for fixture in game.layout.interiors[index]:
 			check(not game.can_stand(fixture.get_center()), "Visible fixture has solid footprint")
 	game.building = 4
@@ -1489,17 +1611,35 @@ func test_world_services(game) -> void:
 	weapon.slot = "Weapon"
 	peer.slot = "Weapon"
 	stored.gear.append(peer)
+	stored.equipped["Weapon"] = peer.id
+	stored.equipped.erase("Helmet")
 	game.slot = stored
 	game.ui.open_gear_browser("Upgrade")
 	var picker = game.ui.wearable_picker
-	picker.choose(weapon.id)
-	picker.set_target(1)
-	picker.choose(peer.id)
-	check(picker.selected == [weapon.id, peer.id] and panel_button(picker.cards[1], "Maxed").disabled,
-		"Blacksmith has independent A/B choices and disables Maxed")
+	check("Equipped Equipment" in label_texts(picker.cards[1]) and "+30 Advancement" in label_texts(picker.cards[1])
+		and panel_button(picker.cards[1], "Maxed").disabled, "Blacksmith shows the equipped weapon on open")
+	var comparison: Control = picker.cards[1].get_child(0)
+	picker.tiles[weapon.id].pressed.emit()
+	check(picker.selected == weapon.id and "+2 Advancement" in label_texts(picker.cards[0])
+		and picker.cards[1].get_child(0) == comparison, "Selecting another weapon only changes the left card")
+	await check_fixed_details(game, picker.cards[0])
+	await check_fixed_details(game, picker.cards[1])
+	var advance_button := panel_button(picker.cards[0], "Advance")
+	var action_gap: Control = advance_button.get_parent().get_parent().get_child(-2)
+	check(action_gap.size.y <= 24 and advance_button.size.y >= 48
+		and picker.cards[0].size.y == picker.cards[1].size.y,
+		"Advancement comparison cards fit their contents and keep full-size touch actions")
+	picker.tiles[peer.id].pressed.emit()
+	check(picker.selected == peer.id and "+30 Advancement" in label_texts(picker.cards[0]),
+		"The equipped weapon can also be selected from the grid")
+	panel_button(picker.cards[1], "Reset").pressed.emit()
+	panel_button(game.ui.confirmation, "Reset").pressed.emit()
+	check("+0 Advancement" in label_texts(picker.cards[0]) and "+0 Advancement" in label_texts(picker.cards[1])
+		and game.saves.read(1).equipped["Weapon"] == peer.id, "Reset on the equipped card updates both views of that weapon")
+	stored = game.slot
 	picker.switch_category("Helmet")
-	check(game.ui.heading_text == "Helmet Advancement" and picker.selected == ["", ""],
-		"Category switching clears both selections")
+	check(game.ui.heading_text == "Helmet Advancement" and picker.selected.is_empty()
+		and "Empty slot" in label_texts(picker.cards[1]), "Category switching shows when the new slot has no equipped item")
 	for index in range(Equipment.CAPACITY - 2):
 		var extra := weapon.duplicate()
 		extra.id = "full-weapon-%d" % index
@@ -1765,6 +1905,10 @@ func test_grouped_achievement_ui(game) -> void:
 	var labels := label_texts(hunt)
 	check(cards.size() == 33 and "Monster Hunter I" in labels and "Defeat 100 eligible dungeon enemies." in labels
 		and "In progress  ·  45 / 100" in labels and "0 / 5 tiers earned" in labels, "Category sections and honest family preview")
+	await process_frame
+	check(cards.all(func(card):
+		return is_equal_approx(card.size.y, card.get_parent().get_child(0).size.y)),
+		"Achievement cards have equal heights within each category")
 	game.slot.kills = 100
 	AchievementRules.evaluate(game.slot, 1234)
 	game.ui.quests()
@@ -1943,6 +2087,7 @@ func roster_section(game, name_text: String) -> Control:
 
 func test_home_and_parties(game) -> void:
 	var profile := Rules.new_slot(1, "Mage", game.time())
+	profile.name = "Aldren"
 	profile.revision = game.saves.read(1).revision
 	profile.items.merge({"Goblin Ear": 734, "Slime Gel": 21})
 	for index in 60:
@@ -1958,6 +2103,8 @@ func test_home_and_parties(game) -> void:
 	var reserve: String = profile.contracts[5].id
 	Expeditions.assign(profile, scout, id)
 	Expeditions.deploy(profile, id)
+	profile.revision += 1
+	check(Expeditions.create(profile, "Reserve Watch"), "Create an undeployed party for departure review")
 	check(game.commit(profile, false), "Persist storage and party fixture")
 	game.load_village(game.DOORS[0])
 	game.interact()
@@ -2008,7 +2155,8 @@ func test_home_and_parties(game) -> void:
 
 	game.load_village(game.DOORS[4])
 	game.interact()
-	game.ui.open_party()
+	game.ui.service()
+	find_action(game.ui.panel, "Manage Expedition").pressed.emit()
 	await process_frame
 	await process_frame
 	var pencil := find_action(game.ui.rows, "Rename Vanguard")
@@ -2064,7 +2212,30 @@ func test_home_and_parties(game) -> void:
 	check(plan[Expeditions.MAIN].name == "Golden Guard" and plan[id].name == "Dawn Scouts" and plan[id].members == [scout, reserve],
 		"Renamed parties flow into the raid plan without losing members")
 	game.load_village(game.GATE)
-	game.raid_entry()
+	game.interact()
+	panel_button(game.ui.footer, "Manage expedition").pressed.emit()
+	var labels: Array = game.ui.stack.find_children("*", "Label", true, false).map(func(label): return label.text)
+	check(labels.has("Expedition party 2/4 · Expedition members 7/20") and labels.has("Leader: Aldren"),
+		"Gate overview counts deployed parties and members, including the named player")
+	check(find_action(game.ui.rows, "Rename Golden Guard") == null and find_action(game.ui.rows, "Rename Dawn Scouts") == null
+		and panel_button(game.ui.rows, "Golden Guard") != null, "Gate management opens party details without offering rename")
+	game.ui.party_name_dialog(Expeditions.MAIN)
+	check(game.ui.confirmation == null, "Gate management cannot open the rename dialog")
+	panel_button(game.ui.footer, "Review departure").pressed.emit()
+	labels = game.ui.rows.find_children("*", "Label", true, false).map(func(label): return label.text)
+	var portraits: Array = game.ui.rows.find_children("*", "TextureRect", true, false).filter(
+		func(sprite): return not sprite.accessibility_name.is_empty() and sprite.texture != null)
+	check(game.ui.heading_text == "Confirm expedition" and labels.has("Golden Guard") and labels.has("Dawn Scouts")
+		and labels.has("Leader: Aldren") and labels.has("Leader: " + scout) and not labels.has("Reserve Watch")
+		and portraits.size() == 7 and panel_button(game.ui.rows, "Golden Guard") == null,
+		"Departure shows read-only cards with sprites and named leaders for deployed parties only")
+	var departure_close: Button = game.ui.panel.find_child("HeaderClose", true, false)
+	check(departure_close != null, "Departure review has a header close button")
+	if departure_close != null:
+		departure_close.pressed.emit()
+	check(game.ui.heading_text == "Expedition Management", "Closing departure review returns to the screen that opened it")
+	panel_button(game.ui.footer, "Review departure").pressed.emit()
+	panel_button(game.ui.footer, "Depart for dungeon").pressed.emit()
 	check(game.combat.groups[id].name == "Dawn Scouts" and game.combat.party[reserve].group == id and game.slot.raid.groups.main.name == "Golden Guard",
 		"Companion AI receives the renamed groups and existing stable identifiers")
 	game.combat.discover_boss(game.combat.groups[id], game.pos)
@@ -2181,6 +2352,17 @@ func test_expedition_scene(game) -> void:
 	var normal: Dictionary = game.combat.spawn(approach, false)
 	game.combat.refresh_active_enemies()
 	check(normal in game.combat.active_enemies and boss not in game.combat.active_enemies, "Distant scout activates local threats while boss remains dormant")
+	var rightmost: Vector2 = game.pos
+	for ally in game.combat.party.values():
+		if ally.pos.x > rightmost.x:
+			rightmost = ally.pos
+	normal.pos = rightmost + Vector2.RIGHT * game.combat.ACTIVE_RADIUS
+	game.combat.refresh_active_enemies()
+	check(normal.active, "Threat on the far edge of the party activation radius is active")
+	normal.pos.x += 1.0
+	game.combat.refresh_active_enemies()
+	check(not normal.active, "Threat beyond the entire party activation radius deactivates")
+	normal.pos = approach
 	game.combat.remove_enemy(normal)
 	game.combat.update_groups()
 	check(group.mode == "Hold" and game.slot.raid.boss_discovered == 0 and game.slot.achievement_stats.ai_discoveries == 1, "Scout finds boss and holds outside arena")

@@ -26,7 +26,10 @@ const COMBAT_LAYOUT := {
 	"Block": [Vector2(271, 171), 58.0]
 }
 const MENU_TOUCH := ["Pause", "Map", "Interact"]
-const PROFILE_SIZE := Vector2(222, 76)
+const PROFILE_SIZE := Vector2(178, 72)
+const DUNGEON_PROFILE_HEIGHT := 94.0
+const ALLY_PANEL_WIDTH := 174.0
+const HUD_GAP := 8.0
 const HOTBAR_CELL := 48
 const HOTBAR_GAP := 5
 
@@ -117,9 +120,14 @@ var notice_coins: HBoxContainer
 var hud_taps := {}
 var notice: Label
 var party_toggle := Button.new()
+var main_party_scroll := ScrollContainer.new()
 var party_scroll := ScrollContainer.new()
+var main_party_list: VBoxContainer
+var other_party_list: VBoxContainer
 var party_expanded := false
-var ally_status: Label
+var party_raid_id := ""
+var party_roster: Array = []
+var party_meters: Array[Dictionary] = []
 var touch := -1
 var buttons := {}
 var achievement_toast: PanelContainer
@@ -139,7 +147,7 @@ func initialize() -> void:
 	portrait.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	portrait.size = Vector2(49, 56)
+	portrait.size = Vector2(39, 45)
 	ui.root.add_child(portrait)
 	status = UiSkin.label("", 17, PAPER)
 	ui.root.add_child(status)
@@ -156,21 +164,16 @@ func initialize() -> void:
 	place_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	place_text.size = Vector2(356, 30)
 	ui.root.add_child(place_text)
-	ally_status = UiSkin.label("", 13, UiSkin.TEXT)
+	main_party_list = prepare_party_panel(main_party_scroll, "Player party")
+	other_party_list = prepare_party_panel(party_scroll, "Other expedition parties")
 	ui.root.add_child(party_toggle)
 	party_toggle.hide()
 	UiSkin.button_styles(party_toggle)
 	party_toggle.pressed.connect(func():
 		party_expanded = not party_expanded
 		refresh())
-	ui.root.add_child(party_scroll)
-	party_scroll.hide()
-	party_scroll.add_theme_stylebox_override("panel", UiSkin.inset(UiSkin.RECESSED))
-	party_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	party_scroll.add_child(ally_status)
-	ally_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	notice = UiSkin.label("", 15, UiSkin.TEXT)
-	notice.size = Vector2(470, 34)
+	notice.size = Vector2(360, 27)
 	notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	notice.add_theme_color_override("font_shadow_color", Color.BLACK)
 	notice.add_theme_constant_override("shadow_offset_y", 2)
@@ -235,17 +238,12 @@ func layout_hud() -> void:
 		return
 	view_safe = ui.safe_viewport()
 	hud_origin = view_safe.position + Vector2(14, 14)
-	portrait.position = hud_origin + Vector2(4, 8)
-	status.position = hud_origin + Vector2(55, 4)
-	health_text.position = hud_origin + Vector2(73, 27)
-	hud_wallet.position = hud_origin + Vector2(55, 52)
-	stamina_text.position = hud_origin + Vector2(73, 47)
-	ward_text.position = hud_origin + Vector2(183, 26)
-	party_toggle.size = Vector2(146, 44)
-	party_toggle.position = Vector2(view_safe.end.x - 154, view_safe.position.y + 165)
-	party_scroll.position = party_toggle.position + Vector2(-77, 44)
-	party_scroll.size = Vector2(223, minf(125, view_safe.size.y * 0.22))
-	ally_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	portrait.position = hud_origin + Vector2(4, 6)
+	status.position = hud_origin + Vector2(45, 1)
+	health_text.position = hud_origin + Vector2(59, 25)
+	hud_wallet.position = hud_origin + Vector2(45, 52)
+	stamina_text.position = hud_origin + Vector2(59, 49)
+	ward_text.position = hud_origin + Vector2(148, 25)
 	locus_layout()
 	notice.position = Vector2(view_safe.get_center().x - notice.size.x * 0.5, view_safe.end.y - 66)
 	notice_coins.position = notice.position + Vector2(0, 27)
@@ -269,6 +267,7 @@ func layout_combat(safe: Rect2) -> void:
 		button.size = Vector2.ONE * roundf(spec[1] * scale)
 		button.position = (safe.end - Vector2(spec[0]) * scale - button.size * 0.5).round()
 	buttons["Interact"].position = ((safe.end - Vector2(66, 283) * scale) - buttons["Interact"].size * 0.5).round()
+	layout_party_panels(safe)
 	var bar_left := joy_center.x + joy_radius + 14.0
 	var bar_right: float = buttons["Skill 1"].position.x - 14.0
 	var full_width := HOTBAR_CELL * Rules.HOTBAR_SIZE + HOTBAR_GAP * (Rules.HOTBAR_SIZE - 1)
@@ -281,9 +280,41 @@ func layout_combat(safe: Rect2) -> void:
 	var left := clampf(safe.get_center().x - width * 0.5, bar_left, maxf(bar_left, bar_right - width))
 	hotbar.position = Vector2(roundf(left), safe.end.y - height - 19)
 
+func prepare_party_panel(scroll: ScrollContainer, caption: String) -> VBoxContainer:
+	scroll.accessibility_name = caption
+	scroll.scroll_deadzone = 10
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.add_theme_stylebox_override("panel", UiSkin.inset(Color("#181c23ee"), UiSkin.LINE, 8))
+	ui.root.add_child(scroll)
+	scroll.hide()
+	var list := VBoxContainer.new()
+	list.mouse_filter = Control.MOUSE_FILTER_PASS
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 5)
+	scroll.add_child(list)
+	return list
+
+func layout_party_panels(safe: Rect2) -> void:
+	main_party_scroll.position = hud_origin + Vector2(0, DUNGEON_PROFILE_HEIGHT + HUD_GAP)
+	party_toggle.size = Vector2(146, 44)
+	party_toggle.position = Vector2(safe.end.x - 154, safe.position.y + 166)
+	party_scroll.position = Vector2(party_toggle.position.x - ALLY_PANEL_WIDTH - HUD_GAP, safe.position.y + 76)
+	fit_party_panels()
+	# Short safe areas can put the contextual action in the same row as the toggle.
+	var interact: Button = buttons["Interact"]
+	if interact.get_rect().intersects(party_toggle.get_rect()):
+		interact.position.x = party_scroll.position.x - interact.size.x - HUD_GAP
+
+func fit_party_panels() -> void:
+	var padding := party_scroll.get_theme_stylebox("panel").get_minimum_size().y
+	var left_limit := maxf(0.0, joy_center.y - joy_radius - HUD_GAP - main_party_scroll.position.y)
+	var right_limit := maxf(0.0, buttons["Dodge"].position.y - HUD_GAP - party_scroll.position.y)
+	main_party_scroll.size = Vector2(PROFILE_SIZE.x, minf(left_limit, main_party_list.get_combined_minimum_size().y + padding))
+	party_scroll.size = Vector2(ALLY_PANEL_WIDTH, minf(right_limit, other_party_list.get_combined_minimum_size().y + padding))
+
 func locus_layout() -> void:
 	var wide: bool = ui.game.world == "Dungeon"
-	place_text.size = Vector2(383.0 if wide else 182.0, 32.0)
+	place_text.size = Vector2(290.0 if wide else 142.0, 26.0)
 	place_text.position = Vector2(view_safe.get_center().x - place_text.size.x * 0.5, view_safe.position.y + 15.0)
 
 func handle_input(event: InputEvent) -> void:
@@ -504,8 +535,7 @@ func refresh() -> void:
 	ward_text.visible = false
 	place_text.visible = status.visible
 	wallet_layout(dungeon)
-	party_toggle.visible = dungeon and not ui.game.blocked
-	party_scroll.visible = party_toggle.visible and party_expanded
+	refresh_party_panels(dungeon and not ui.game.blocked)
 	if in_game:
 		var location: String = ui.game.world
 		if ui.game.world == "Interior":
@@ -517,20 +547,6 @@ func refresh() -> void:
 				timer = "Dungeon cleared · Exit open" if ui.game.slot.raid.floor == 4 else "Stairs open"
 			location = "%s  ·  %s F%d  ·  %s" % [ui.game.content.levels[ui.game.slot.raid.floor][0],
 				ui.game.content.difficulties[ui.game.slot.raid.difficulty], ui.game.slot.raid.floor + 1, timer]
-			var parties: Dictionary = ui.game.slot.raid.get("groups", {})
-			party_toggle.text = "%d %s  %s" % [parties.size(), "party" if parties.size() == 1 else "parties", "▴" if party_expanded else "▾"]
-			if party_scroll.visible:
-				var lines := PackedStringArray()
-				for id in parties:
-					var members := PackedStringArray(parties[id].members)
-					var main: bool = id == Expeditions.MAIN
-					var leader: String = "You" if main else ui.game.combat.groups.get(id, {}).get("leader", "")
-					var state: String = ui.game.combat.groups.get(id, {}).get("status", ui.game.command)
-					for member in members:
-						if ui.game.combat.contract(ui.game.slot, member).get("down", 0.0) > 0.0:
-							state = "Member down"
-					lines.append("%s · %s\nLeader: %s\n%s" % [parties[id].name, state, leader, ", ".join(members)])
-				ally_status.text = "\n\n".join(lines)
 			var stamina: float = ui.game.combat.stamina
 			stamina_text.text = "%d / %d STA" % [ceili(stamina), ceili(Rules.max_stamina(ui.game.slot))]
 			var immune: float = ui.game.combat.immune_remaining(ui.game.combat.player)
@@ -553,6 +569,85 @@ func refresh() -> void:
 			place_text.text = location
 			locus_layout()
 	overlay.queue_redraw()
+
+func refresh_party_panels(show_panels: bool) -> void:
+	main_party_scroll.visible = show_panels
+	if not show_panels:
+		party_toggle.hide()
+		party_scroll.hide()
+		return
+	var raid: Dictionary = ui.game.slot.raid
+	if party_raid_id != raid.id:
+		party_raid_id = raid.id
+		party_expanded = false
+		main_party_scroll.scroll_vertical = 0
+		party_scroll.scroll_vertical = 0
+	var contracts := {}
+	for entry in ui.game.slot.contracts:
+		contracts[entry.id] = entry
+	var groups: Dictionary = raid.get("groups", {})
+	var roster := []
+	for id in [Expeditions.MAIN] + groups.keys().filter(func(key): return key != Expeditions.MAIN):
+		var group: Dictionary = groups.get(id, {})
+		var members: Array = group.get("members", []).filter(func(member): return contracts.has(member))
+		var main: bool = id == Expeditions.MAIN
+		if not main and members.is_empty():
+			continue
+		var leader: String = "" if main else ui.game.combat.groups.get(id, {}).get("leader", group.get("leader", ""))
+		if main:
+			members.push_front("")
+		elif leader in members:
+			members.erase(leader)
+			members.push_front(leader)
+		roster.append([id, group.get("name", Expeditions.party_name(ui.game.slot, id)), leader, members])
+	if roster != party_roster:
+		party_roster = roster
+		rebuild_party_panels(ui.game.slot.get("name", "Adventurer"))
+	party_toggle.visible = roster.size() > 1
+	party_toggle.text = "%d %s  %s" % [roster.size() - 1, "party" if roster.size() == 2 else "parties", "−" if party_expanded else "+"]
+	party_toggle.accessibility_name = "Hide other expedition parties" if party_expanded else "Show other expedition parties"
+	party_scroll.visible = party_toggle.visible and party_expanded
+	var max_hp := ceili(Rules.max_hp(ui.game.slot))
+	for entry in party_meters:
+		if not entry.main and not party_scroll.visible:
+			continue
+		var hp: float = ui.game.slot.hp if entry.member.is_empty() else contracts[entry.member].hp
+		var bar: ProgressBar = entry.bar
+		bar.max_value = max_hp
+		bar.value = ceili(hp)
+
+func rebuild_party_panels(player_name: String) -> void:
+	party_meters.clear()
+	for list in [main_party_list, other_party_list]:
+		for child in list.get_children():
+			list.remove_child(child)
+			child.queue_free()
+	for group in party_roster:
+		var main: bool = group[0] == Expeditions.MAIN
+		var list := main_party_list if main else other_party_list
+		var section := VBoxContainer.new() if main else navigation.inset_column(list, UiSkin.RECESSED, 0.0, 6.0)
+		if main:
+			list.add_child(section)
+		section.mouse_filter = Control.MOUSE_FILTER_PASS
+		section.add_theme_constant_override("separation", 4)
+		var heading := UiSkin.title(group[1], 15)
+		heading.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		section.add_child(heading)
+		for member in group[3]:
+			var row := VBoxContainer.new()
+			row.mouse_filter = Control.MOUSE_FILTER_PASS
+			row.add_theme_constant_override("separation", 1)
+			section.add_child(row)
+			var leader: bool = member == group[2]
+			var name_text: String = player_name if member.is_empty() else member
+			var label := UiSkin.label(name_text + (" · Leader" if leader else ""), 13)
+			label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			row.add_child(label)
+			var bar := navigation.progress_meter(0, 1, UiSkin.HEALTH)
+			bar.accessibility_name = name_text + " health"
+			row.add_child(bar)
+			party_meters.append({"member": member, "bar": bar, "main": main})
+	fit_party_panels()
 
 func announce_achievements(ids: Array) -> void:
 	clear_achievement_toast()
@@ -587,8 +682,8 @@ func clear_achievement_toast() -> void:
 		achievement_toast = null
 
 func wallet_layout(dungeon: bool) -> void:
-	profile_target.size = Vector2(PROFILE_SIZE.x, 97 if dungeon else PROFILE_SIZE.y)
-	hud_wallet.position.y = hud_origin.y + (72 if dungeon else 52)
+	profile_target.size = Vector2(PROFILE_SIZE.x, DUNGEON_PROFILE_HEIGHT if dungeon else PROFILE_SIZE.y)
+	hud_wallet.position.y = hud_origin.y + (74 if dungeon else 52)
 
 func draw_controls() -> void:
 	if ui.game.world == "Title" or ui.game.blocked:
@@ -596,8 +691,8 @@ func draw_controls() -> void:
 	var trim := Color("#b2986e")
 	var player_plate := Rect2(hud_origin, profile_target.size)
 	overlay.draw_style_box(hud_plate, player_plate)
-	overlay.draw_rect(Rect2(hud_origin + Vector2(7, 8), Vector2(42, 53)), Color("#4e424c79"))
-	overlay.draw_string(UiSkin.THEME.default_font, hud_origin + Vector2(202, 19), "›", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, PAPER)
+	overlay.draw_rect(Rect2(hud_origin + Vector2(6, 6), Vector2(35, 43)), Color("#4e424c79"))
+	overlay.draw_string(UiSkin.THEME.default_font, hud_origin + Vector2(164, 13), "›", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, PAPER)
 	overlay.draw_style_box(hud_dim_plate if ui.game.world != "Dungeon" else hud_plate, place_text.get_rect())
 	draw_joystick(trim)
 	if ui.game.world == "Dungeon" and hotbar.visible:
@@ -605,14 +700,14 @@ func draw_controls() -> void:
 		overlay.draw_rect(Rect2(bar.position + Vector2(1, 4), bar.size), Color("#080a0c80"))
 		overlay.draw_style_box(hotbar_plate, bar)
 	var hp: float = ui.game.combat.shown_hp(ui.game.combat.player, ui.game.slot.hp) if ui.game.world == "Dungeon" else ui.game.slot.hp
-	overlay.draw_texture_rect(heart_icon, Rect2(hud_origin + Vector2(54, 28), Vector2(15, 15)), false)
-	hud_bar(Rect2(hud_origin + Vector2(55, 44), Vector2(154, 5)), hp / Rules.max_hp(ui.game.slot), UiSkin.HEALTH)
+	overlay.draw_texture_rect(heart_icon, Rect2(hud_origin + Vector2(45, 28), Vector2(12, 12)), false)
+	hud_bar(Rect2(hud_origin + Vector2(45, 43), Vector2(122, 4)), hp / Rules.max_hp(ui.game.slot), UiSkin.HEALTH)
 	if ui.game.world == "Dungeon":
 		var max_stamina := Rules.max_stamina(ui.game.slot)
-		overlay.draw_texture_rect(stamina_icon, Rect2(hud_origin + Vector2(54, 48), Vector2(15, 15)), false)
-		hud_bar(Rect2(hud_origin + Vector2(55, 65), Vector2(154, 4)), ui.game.combat.stamina / max_stamina, UiSkin.STAMINA)
+		overlay.draw_texture_rect(stamina_icon, Rect2(hud_origin + Vector2(45, 51), Vector2(12, 12)), false)
+		hud_bar(Rect2(hud_origin + Vector2(45, 66), Vector2(122, 4)), ui.game.combat.stamina / max_stamina, UiSkin.STAMINA)
 		if ward_text.visible:
-			overlay.draw_texture_rect(shield_icon, Rect2(hud_origin + Vector2(168, 27), Vector2(14, 14)), false)
+			overlay.draw_texture_rect(shield_icon, Rect2(hud_origin + Vector2(135, 28), Vector2(12, 12)), false)
 		if not ui.game.combat.casting.is_empty():
 			var channel_at := Vector2(view_safe.get_center().x - 112, hotbar.position.y - 68)
 			var casting: String = ui.game.combat.casting
@@ -659,8 +754,9 @@ func draw_minimap() -> void:
 				if ui.game.revealed.has(player_tile + Vector2i(dx, dy)):
 					map_points.append(Vector2(dx, dy) * 3.0)
 	overlay.draw_style_box(hud_dim_plate, Rect2(sc - Vector2(44, 44), Vector2(88, 88)))
+	var passage_color: Color = ui.game.view.FLOOR_ACCENTS[ui.game.slot.raid.floor]
 	for offset in map_points:
-		overlay.draw_rect(Rect2(sc + offset, Vector2(3, 3)), Color("#8a967f"))
+		overlay.draw_rect(Rect2(sc + offset, Vector2(3, 3)), passage_color)
 	overlay.draw_circle(sc, 3, PAPER)
 
 func hud_bar(bounds: Rect2, fraction: float, color: Color) -> void:

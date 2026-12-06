@@ -65,9 +65,9 @@ static func label(value: String, point_size: int, tone: Color = TEXT) -> Label:
 static func title(value: String, point_size: int = 25, tone: Color = GOLD) -> Label:
 	return label(value, point_size, tone)
 
-static func stat_line(parent: Container, caption: String) -> Array[Label]:
+static func stat_line(parent: Container, caption: String, minimum_height: int = 29) -> Array[Label]:
 	var line := HBoxContainer.new()
-	line.custom_minimum_size.y = 29
+	line.custom_minimum_size.y = minimum_height
 	line.add_theme_constant_override("separation", 0)
 	parent.add_child(line)
 	var name := label(caption, 15)
@@ -83,18 +83,17 @@ static func bonus_text(value: int) -> String:
 	return "(%+d)" % value if value != 0 else ""
 
 static func equipment_stats(parent: Container, piece: Dictionary, primary_name: String) -> void:
-	var primary := stat_line(parent, primary_name)
+	var primary := stat_line(parent, primary_name, 0)
 	primary[0].text = str(Equipment.primary_value(piece))
-	parent.add_child(HSeparator.new())
 	var stats := HBoxContainer.new()
 	parent.add_child(stats)
 	for keys in Equipment.STAT_COLUMNS:
 		var column := VBoxContainer.new()
-		column.add_theme_constant_override("separation", 4)
+		column.add_theme_constant_override("separation", 2)
 		column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		stats.add_child(column)
 		for stat in keys:
-			var line := stat_line(column, "LUCK" if stat == "LUK" else stat)
+			var line := stat_line(column, "LUCK" if stat == "LUK" else stat, 0)
 			line[0].text = str(Equipment.substat(piece, stat))
 			line[1].text = bonus_text(piece.get("advance_bonus", {}).get(stat, 0))
 
@@ -123,10 +122,11 @@ const Art = preload("res://scripts/rpg_art.gd")
 const COIN_ICONS := ["gold_coin", "silver_coin", "bronze_coin"]
 const COIN_NAMES := ["gold", "silver", "bronze"]
 
-static func currency(amount: int, point_size: int = 15, extent: float = 19.0, show_zero: bool = false) -> HBoxContainer:
+static func currency(amount: int, point_size: int = 15, extent: float = 19.0, show_zero: bool = false,
+		spacing: int = 8) -> HBoxContainer:
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_theme_constant_override("separation", 8)
+	row.add_theme_constant_override("separation", spacing)
 	update_currency(row, amount, point_size, extent, show_zero)
 	return row
 
@@ -142,10 +142,12 @@ static func update_currency(row: HBoxContainer, amount: int, point_size: int, ex
 			continue
 		var group := HBoxContainer.new()
 		group.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		group.add_theme_constant_override("separation", 4)
+		group.add_theme_constant_override("separation", mini(4, row.get_theme_constant("separation")))
 		row.add_child(group)
 		group.add_child(image(Art.icon(COIN_ICONS[index]), extent, extent))
-		group.add_child(label(str(denominations[index]), point_size))
+		var count := label(str(denominations[index]), point_size)
+		count.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		group.add_child(count)
 		spoken.append("%d %s" % [denominations[index], COIN_NAMES[index]])
 	row.accessibility_name = ", ".join(spoken)
 	row.tooltip_text = row.accessibility_name

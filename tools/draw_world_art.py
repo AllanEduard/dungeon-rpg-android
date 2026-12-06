@@ -22,13 +22,6 @@ ROOFS = [
     ("#4e2c3d", "#754252", "#9d5962"),
     ("#35374e", "#505171", "#6c668e"),
 ]
-ROOMS = [
-    ("#65503f", "#817054", "#95704d"), ("#604a37", "#7c6249", "#647d6a"),
-    ("#4b4946", "#67625b", "#9e6a4d"), ("#58533b", "#706647", "#889465"),
-    ("#564338", "#765b47", "#a3625a"), ("#433b4a", "#615367", "#82769c"),
-]
-
-
 class Scene:
     def __init__(self, width, height, ground, seed):
         self.image = Image.new("RGB", (width // 2, height // 2), ground)
@@ -373,70 +366,6 @@ def village():
     s.save("village_world.png")
 
 
-def rooms():
-    atlas=Image.new("RGB",(480*2,270*3),"#282527")
-    for index, props in enumerate(LAYOUT["interiors"]):
-        s=Scene(960,540,"#252629",650+index)
-        base, variation, accent = ROOMS[index]
-        s.box(160,76,643,424,"#302a2a",INK)
-        s.box(171,92,621,402,"#413633",INK)
-        s.box(184,111,593,369,base,INK)
-        if index in (2,5):
-            for y in range(122,478,16):
-                for x in range(188,775,29):
-                    s.box(x+(y//16%2)*4,y,26,14,s.rng.choice([base,variation]),"#49413b")
-        else:
-            for y in range(122,478,11):
-                s.box(190,y,580,10,s.rng.choice([base,base,variation]))
-                for x in range(195+y%11*4,764,43):
-                    s.box(x,y+1,2,9,"#574536")
-                    s.box(x+7,y+3,9,2,"#897051")
-        stones(s,183,89,594,29,"#756857")
-        s.box(182,114,597,8,accent,INK)
-        s.box(180,111,9,372,"#8a6a51",INK)
-        s.box(769,111,9,372,"#8a6a51",INK)
-        s.box(182,472,272,14,accent,INK)
-        s.box(506,472,272,14,accent,INK)
-        s.box(454,471,52,18,"#9e7458",INK)
-        s.box(460,478,41,5,"#c4996c")
-        if index in (0, 4):
-            x,y,w,h=(333,328,148,64) if index == 0 else (431,254,96,200)
-            s.box(x,y,w,h,accent,INK)
-            s.box(x+5,y+5,w-10,h-10,base,TRIM)
-            for cy in range(y+16,y+h-8,22):
-                s.poly([(x+w//2-12,cy),(x+w//2,cy-7),(x+w//2+12,cy),(x+w//2,cy+7)],accent)
-        elif index == 5:
-            for radius in (54,44,26):
-                s.oval(480-radius,333-radius//2,radius*2,radius,base,accent)
-        elif index == 2:
-            for i in range(55):
-                x,y=s.rng.randint(448,680),s.rng.randint(211,311)
-                s.box(x,y,4,2,s.rng.choice(["#463e39","#795b45"]))
-        elif index == 1:
-            for y in range(243,437,20):
-                s.box(407,y,9,3,TRIM)
-                s.box(550,y,9,3,TRIM)
-        else:
-            for x in range(256,360,14):
-                s.line([(x,140),(x+4,155),(x-1,166)],"#687448",4)
-        for x in (200,747):
-            s.oval(x-13,139,38,36,"#8b664c")
-            s.box(x,147,5,13,WOOD,INK)
-            s.poly([(x-2,150),(x+2,138),(x+7,150)],"#ffd382")
-        # Rear decorations and side furniture are drawn here. The live NPC's counter is drawn over the sprite.
-        for kind, rect in props[:-1]:
-            furniture(s,kind,rect)
-        atlas.paste(s.image,((index%2)*480,(index//2)*270))
-    source_origins = [[[226, 148], [627, 147], [591, 300], [244, 340]], [[224, 142], [592, 142], [239, 276], [623, 284]], [[222, 146], [602, 141], [263, 300], [637, 311]], [[222, 145], [611, 145], [627, 292], [246, 275]], [[228, 145], [612, 149], [252, 286], [606, 286]], [[226, 146], [632, 151], [226, 278], [620, 285]]]
-    original = Image.open(ROOT / "tools/art/interior-furnishings.png").convert("RGB")
-    for index, props in enumerate(LAYOUT["interiors"]):
-        ox, oy = (index % 2) * 480, (index // 2) * 270
-        for (_, (x,y,w,h)), (sx,sy) in zip(props[:-1], source_origins[index]):
-            bounds=(ox+sx//2-6, oy+sy//2-8, ox+(sx+w)//2+6, oy+(sy+h)//2+4)
-            atlas.paste(original.crop(bounds), (ox+x//2-6, oy+y//2-8))
-    atlas.save(ASSETS/"village_interiors.png", optimize=True)
-
-
 def chests():
     from draw_animation_art import save_chests
 
@@ -444,6 +373,8 @@ def chests():
 
 
 if __name__ == "__main__":
+    from draw_interior_art import rooms
+
     village()
     rooms()
     chests()

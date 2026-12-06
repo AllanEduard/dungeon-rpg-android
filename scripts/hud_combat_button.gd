@@ -105,7 +105,7 @@ func _draw() -> void:
 	if not primary and font.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, point).x > size.x * 0.79:
 		lines = caption.split(" ", false, 1)
 	for index in lines.size():
-		var baseline := center.y + radius * (0.53 if lines.size() == 1 else 0.32) + index * 12
+		var baseline := center.y + radius * (0.50 if lines.size() == 1 else 0.32) + index * 12
 		line_centered(lines[index], baseline, point, Color("#c3b8a6") if not state.is_empty() else UiSkin.TEXT)
 	if not state.is_empty() and not primary and lines.size() == 1:
 		line_centered(state, center.y + radius * 0.78, 9, Color("#f0ac8d") if state == "Low stamina" else Color("#b7b3b4"))
@@ -113,5 +113,5 @@ func _draw() -> void:
 func line_centered(value: String, y: float, point: int, color: Color) -> void:
 	var font: Font = UiSkin.THEME.default_font
 	var at := Vector2(0, roundf(y))
-	draw_string_outline(font, at, value, HORIZONTAL_ALIGNMENT_CENTER, size.x, point, 3, Color("#101016"))
+	draw_string_outline(font, at, value, HORIZONTAL_ALIGNMENT_CENTER, size.x, point, 2, Color("#101016"))
 	draw_string(font, at, value, HORIZONTAL_ALIGNMENT_CENTER, size.x, point, color)

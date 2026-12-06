@@ -122,10 +122,17 @@ func show_result(raid_materials: Dictionary = {}) -> void:
 	lost.get_parent().visible = result.lost_coins > 0 or not result.lost_materials.is_empty()
 	lost.add_child(UiSkin.label("Lost", 14, UiSkin.BAD))
 	lost.add_child(navigation.currency_row(result.lost_coins, 16, 19))
-	for item in raid_materials:
-		var kept: int = raid_materials[item] - result.lost_materials.get(item, 0)
-		if kept > 0:
-			navigation.value_line(retained, Art.item_icon(item), item, "×%d" % kept, UiSkin.TEXT, 14)
+	if result.outcome == "Clear":
+		var acquired: Dictionary = result.get("loot", {"items": raid_materials, "gear": []})
+		if acquired.items.is_empty() and acquired.gear.is_empty():
+			navigation.info("No items or equipment acquired during this run.")
+		else:
+			ui.expedition.show_loot(acquired, "Items and equipment acquired")
+	else:
+		for item in raid_materials:
+			var kept: int = raid_materials[item] - result.lost_materials.get(item, 0)
+			if kept > 0:
+				navigation.value_line(retained, Art.item_icon(item), item, "×%d" % kept, UiSkin.TEXT, 14)
 	if not result.lost_materials.is_empty():
 		for item in result.lost_materials:
 			navigation.value_line(lost, Art.item_icon(item), item, "×%d" % result.lost_materials[item], UiSkin.TEXT, 14)
@@ -151,6 +158,21 @@ func audio_settings(back: Callable) -> void:
 	var quality_row := navigation.top_row()
 	quality_row.add_child(UiSkin.label("Combat graphics", 16))
 	navigation.dropdown(quality_row, ["Performance", "Balanced", "High"], ui.game.audio.quality, ui.game.audio.set_quality, 188)
+	var damage := navigation.inset_column(navigation.rows)
+	var damage_row := navigation.top_row(damage)
+	var damage_label := UiSkin.title("Damage text", 17)
+	damage_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	damage_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	damage_row.add_child(damage_label)
+	var damage_toggle := CheckButton.new()
+	damage_toggle.custom_minimum_size = Vector2(148, UiSkin.TOUCH_HEIGHT)
+	damage_toggle.accessibility_name = "Damage text"
+	damage_toggle.button_pressed = ui.game.audio.damage_text
+	damage_toggle.text = "On" if damage_toggle.button_pressed else "Off"
+	damage_toggle.toggled.connect(func(enabled: bool):
+		ui.game.audio.set_damage_text(enabled)
+		damage_toggle.text = "On" if ui.game.audio.damage_text else "Off")
+	damage_row.add_child(damage_toggle)
 	if in_game:
 		var recovery := navigation.inset_column(navigation.rows)
 		var row := HBoxContainer.new()

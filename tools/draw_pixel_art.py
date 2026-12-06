@@ -451,8 +451,13 @@ def item(id):
                  (18, 33), (14, 27)], BRASS[1] if id != "shield" else STEEL[1])
         poly(d, [(17, 16), (24, 13), (31, 16), (30, 27), (24, 33), (18, 27)],
              "#683e48" if id != "shield" else "#465764", None)
-        line(d, [(24, 16), (24, 28)], GOLD, 2)
-        line(d, [(20, 21), (28, 21)], GOLD, 2)
+        if id == "crest":
+            line(d, [(18, 18), (21, 23), (24, 17), (27, 23), (30, 18)], GOLD, 3)
+        elif id == "seal":
+            orb(d, (19, 18, 29, 28), "#936caa", GOLD)
+        else:
+            line(d, [(24, 16), (24, 28)], GOLD, 2)
+            line(d, [(20, 21), (28, 21)], GOLD, 2)
     elif id == "helmet":
         poly(d, [(12, 31), (13, 19), (17, 13), (27, 11), (34, 18), (35, 32),
                  (27, 34), (27, 23), (20, 23), (20, 34)], STEEL[1])
@@ -474,7 +479,14 @@ def item(id):
             poly(d, [(x, 12 + delta), (x + 7, 12 + delta), (x + 7, 22 + delta),
                      (x + 11, 25 + delta), (x + 12, 32 + delta), (x, 32 + delta)], "#856653")
             line(d, [(x + 1, 16 + delta), (x + 6, 16 + delta)], GOLD, 2)
-    elif id in ("ring", "necklace", "coin", "rune", "spark", "crown"):
+    elif id == "rune":
+        poly(d, [(12, 15), (30, 10), (36, 17), (33, 36), (15, 38), (10, 30)], "#626273")
+        line(d, [(17, 30), (22, 17), (29, 22), (19, 25)], "#e1adf0", 3)
+    elif id == "spark":
+        poly(d, [(24, 8), (27, 20), (39, 23), (28, 27), (24, 39),
+                 (20, 27), (9, 23), (20, 20)], GOLD)
+        rect(d, (22, 21, 26, 25), BONE)
+    elif id in ("ring", "necklace", "coin", "crown"):
         orb(d, (12, 15, 35, 37), BRASS[1])
         orb(d, (15, 17, 32, 34), GOLD, None)
         if id in ("ring", "necklace"):
@@ -487,17 +499,31 @@ def item(id):
             rect(d, (22, 23, 26, 26), "#a94d53")
         else:
             line(d, [(24, 17), (29, 23), (25, 29), (20, 26), (24, 22)], BRASS[0], 2)
-    elif id in ("scroll", "map", "book", "silk", "banner"):
-        fill = "#d4bc86" if id != "banner" else "#a15d54"
+    elif id == "silk":
+        for radius in (5, 10, 15):
+            d.polygon([(24, 24-radius), (24+radius, 24-radius//2), (24+radius, 24+radius//2),
+                       (24, 24+radius), (24-radius, 24+radius//2), (24-radius, 24-radius//2)],
+                      outline="#bcb5cd", width=2)
+        for end in [(24, 8), (39, 16), (39, 32), (24, 40), (9, 32), (9, 16)]:
+            line(d, [(24, 24), end], "#eee6ee", 2)
+    elif id == "banner":
+        poly(d, [(15, 13), (34, 13), (34, 30), (25, 38), (15, 31)], "#9f414e")
+        rect(d, (11, 10, 37, 13), GOLD, INK)
+        poly(d, [(24, 17), (29, 22), (24, 29), (20, 22)], GOLD)
+    elif id == "book":
+        rect(d, (13, 10, 34, 37), "#835544", INK)
+        rect(d, (15, 32, 33, 35), BONE)
+        line(d, [(17, 12), (17, 30)], GOLD, 2)
+        poly(d, [(25, 15), (30, 21), (25, 26), (21, 21)], GOLD)
+    elif id in ("scroll", "map"):
         poly(d, [(11, 13), (18, 12), (27, 15), (36, 12), (36, 33),
-                 (27, 36), (18, 33), (11, 35)], fill)
+                 (27, 36), (18, 33), (11, 35)], "#d4bc86")
         line(d, [(25, 15), (25, 33)], BRASS[0], 2)
         for y in (19, 23, 27):
             line(d, [(15, y), (21, y + 1)], BRASS[1], 2)
             line(d, [(28, y + 1), (32, y)], BRASS[1], 2)
-        if id in ("scroll", "banner"):
-            rect(d, (8, 11, 38, 14), GOLD, INK)
         if id == "scroll":
+            rect(d, (8, 11, 38, 14), GOLD, INK)
             orb(d, (24, 25, 32, 33), "#aa545a")
     elif id in ("chest", "pack", "bed", "door"):
         if id == "bed":
@@ -510,6 +536,11 @@ def item(id):
                      (35, 37)], BRASS[1])
             line(d, [(16, 35), (16, 18), (23, 13), (31, 18), (31, 35)], GOLD, 2)
             rect(d, (26, 24, 29, 27), BONE, INK)
+        elif id == "pack":
+            orb(d, (18, 8, 29, 20), WOOD, INK)
+            poly(d, [(14, 14), (32, 14), (36, 21), (36, 35), (12, 35), (12, 21)], "#a76d48")
+            rect(d, (16, 24, 32, 33), WOOD, INK)
+            rect(d, (22, 23, 26, 27), GOLD, INK)
         else:
             poly(d, [(11, 20), (14, 14), (33, 14), (37, 21), (36, 34), (12, 34)], BRASS[1])
             rect(d, (12, 21, 36, 24), WOOD, INK)
@@ -537,10 +568,17 @@ def item(id):
         line(d, [(17, 23), (23, 18), (28, 18)], BONE, 2)
         if id == "feather":
             line(d, [(11, 37), (20, 28), (32, 14)], GOLD, 2)
-    else:
-        for x, y in [(14, 15), (24, 24), (34, 33)] if id == "sliders" else [(24, 16), (24, 32)]:
-            orb(d, (x - 4, y - 4, x + 4, y + 4), GOLD)
-        line(d, [(12, 13), (36, 13), (23, 25), (35, 35), (13, 35)], BRASS[1], 2)
+    elif id == "sliders":
+        for x, y in [(17, 15), (29, 24), (21, 33)]:
+            rect(d, (10, y - 1, 37, y + 1), STEEL[1])
+            rect(d, (x - 3, y - 3, x + 3, y + 3), GOLD, INK)
+    elif id == "hourglass":
+        poly(d, [(13, 12), (34, 12), (30, 19), (25, 24), (32, 31), (34, 36),
+                 (13, 36), (15, 31), (22, 24), (16, 18)], "#a1b9c2")
+        poly(d, [(18, 16), (29, 16), (24, 22)], GOLD, None)
+        poly(d, [(16, 34), (24, 27), (31, 34)], GOLD, None)
+        for y in (10, 35):
+            rect(d, (11, y, 36, y + 3), BRASS[1], INK)
     bounds = canvas.getbbox()
     crop = canvas.crop(bounds)
     crop.thumbnail((21, 21), Image.Resampling.NEAREST)

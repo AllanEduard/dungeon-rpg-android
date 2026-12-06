@@ -24,9 +24,11 @@ func _init(interface) -> void:
 
 func inventory() -> void:
 	navigation.open_panel("Adventurer’s pack")
-	var headers := navigation.top_row()
+	navigation.option("Back", ui.menus.pause_menu)
+	var headers := navigation.shell_title.get_parent() as HBoxContainer
 	for tab in ["Equipment", "Inventory"]:
 		navigation.button_on(headers, tab, choose_bag_tab.bind(tab), true, bag_tab == tab)
+	headers.move_child(headers.get_node("HeaderClose"), -1)
 	var filters := navigation.top_row()
 	var categories: Array = ["All slots"] + MarketRules.GEAR_SLOTS if bag_tab == "Equipment" else ["All items", "Consumables", "Materials"]
 	var orders: Array = Equipment.SORT_OPTIONS if bag_tab == "Equipment" else ["Name", "Quantity"]
@@ -39,7 +41,6 @@ func inventory() -> void:
 	else:
 		navigation.button_on(filters, "Manage hotbar", choose_hotbar_slot.bind(""))
 		items_grid()
-	navigation.option("Back", ui.menus.pause_menu)
 
 func choose_bag_tab(tab: String) -> void:
 	if tab == "Attributes":
@@ -85,7 +86,7 @@ func equipment_grid() -> void:
 		navigation.inspect_line(navigation.inspector("Equipment", "armor"), "Select a gear slot to view your pieces.")
 		return
 	var selected := pick(gear_list, selection)
-	var deck := navigation.grid()
+	var deck := navigation.grid(true)
 	for piece in gear_list:
 		var equipped := equipped_item(piece)
 		var caption := "Equipped" if equipped else rarity_name(piece)
@@ -101,12 +102,11 @@ func items_grid() -> void:
 			return ui.game.slot.items[a] > ui.game.slot.items[b]
 		return String(a).naturalnocasecmp_to(b) < 0)
 	if ids.is_empty():
-		navigation.option("Back", ui.guild_journal.leave_quests)
 		navigation.info("This category is empty.")
 		navigation.inspect_line(navigation.inspector("Inventory", "pack"), "Select a category to view your items.")
 		return
 	var selected: String = selection if ids.has(selection) else ids[0]
-	var deck := navigation.grid()
+	var deck := navigation.grid(true)
 	for id in ids:
 		var tone: Color = UiSkin.RARITY[Items.DEFINITIONS[id].rarity] if Items.DEFINITIONS.has(id) else UiSkin.LINE
 		navigation.tile(deck, id, Art.item_icon(id), "×%d" % ui.game.slot.items[id], select_bag_item.bind(id), true, tone, selected == id)
@@ -120,12 +120,14 @@ func items_grid() -> void:
 		navigation.value_line(side, "sliders", "Hotbar", "Slot %d" % (assigned + 1), UiSkin.GOOD)
 	navigation.inspect_line(side, item_description(selected))
 	if Rules.QUICK_ITEMS.has(selected):
+		var actions := HBoxContainer.new()
+		navigation.detail_action_row.add_child(actions)
 		if ui.game.world == "Dungeon":
 			var problem: String = ui.game.combat.quick_item_problem(selected)
-			navigation.button_on(navigation.detail_action_row, "Use", ui.hud.use_raid_item.bind(selected, true), problem.is_empty(), true)
+			navigation.button_on(actions, "Use", ui.hud.use_raid_item.bind(selected, true), problem.is_empty(), true)
 			if not problem.is_empty():
 				navigation.inspect_line(side, problem)
-		navigation.button_on(navigation.detail_action_row, "Assign to hotbar", choose_hotbar_slot.bind(selected))
+		navigation.button_on(actions, "Assign to hotbar", choose_hotbar_slot.bind(selected)).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if ui.game.world == "Interior" and ui.game.building == MarketRules.item_merchant(selected) and ui.game.pos.distance_to(ui.game.NPC) < 65:
 		navigation.button_on(navigation.detail_action_row, "Sell loot", ui.merchant_screen.begin_sell.bind(inventory))
 

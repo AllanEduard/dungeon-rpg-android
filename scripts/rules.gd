@@ -6,6 +6,7 @@ const Expeditions = preload("res://scripts/expeditions.gd")
 const AchievementRules = preload("res://scripts/achievement_rules.gd")
 const Economy = preload("res://scripts/economy.gd")
 const Items = preload("res://scripts/consumables.gd")
+const RaidLoot = preload("res://scripts/raid_loot.gd")
 
 const GRACE := 900.0
 const RESET := 600
@@ -122,7 +123,7 @@ static func start_raid(slot: Dictionary, time: int, seed_value: int) -> bool:
 		"difficulty": slot.difficulty, "party_size": 1 + deployed.size(),
 		"starting_companions": groups[Expeditions.MAIN].members.duplicate(),
 		"deployed_companions": deployed, "groups": groups, "boss_discovered": -1,
-		"coins": 0, "materials": {}, "kills": 0, "bosses": 0, "last_activity": time
+		"coins": 0, "materials": {}, "loot_by_floor": {}, "kills": 0, "bosses": 0, "last_activity": time
 	}
 	return true
 
@@ -204,7 +205,7 @@ static func finish(slot: Dictionary, outcome: String, time: int) -> Dictionary:
 	result.last_result = {"id": raid.id, "outcome": outcome, "floor": raid.floor + 1,
 		"coins": raid.coins - lost_coins, "lost_coins": lost_coins, "lost_materials": lost_materials,
 		"rescued": rescued, "terminated": terminated, "kills": raid.kills, "bosses": raid.bosses,
-		"seconds": raid.total + raid.elapsed}
+		"seconds": raid.total + raid.elapsed, "loot": RaidLoot.totals(raid)}
 	result.raid = {}
 	return result
 

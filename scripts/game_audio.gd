@@ -13,10 +13,12 @@ var effect := AudioStreamPlayer.new()
 var config := ConfigFile.new()
 
 var quality := "Balanced"
+var damage_text := true
 
 func _ready() -> void:
 	config.load("user://audio.cfg")
 	quality = config.get_value("graphics", "quality", "Balanced")
+	damage_text = config.get_value("graphics", "damage_text", true)
 	Engine.max_fps = 30 if quality == "Performance" else 60
 	add_child(ambience)
 	add_child(effect)
@@ -44,6 +46,11 @@ func set_quality(value: String) -> void:
 	quality = value
 	Engine.max_fps = 30 if value == "Performance" else 60
 	config.set_value("graphics", "quality", value)
+	config.save("user://audio.cfg")
+
+func set_damage_text(enabled: bool) -> void:
+	damage_text = enabled
+	config.set_value("graphics", "damage_text", enabled)
 	config.save("user://audio.cfg")
 
 func volume(id: String) -> float:
